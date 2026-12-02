@@ -114,6 +114,9 @@ By default the log table, the device list and the settings are removed. Turn on 
 * New: compact diffs. Long or multi-line values are stored as a unified diff of the changed lines (3 lines of context, line numbers, at most about 12 KB) instead of two full copies, and shown GitHub-style with red removals, green additions, highlighted words and a "+N −M" summary. Minified CSS/HTML is split at ; { } , and tags. Older entries with full before/after text are diffed when displayed.
 * New: post content changes are compared as raw HTML, so edits inside <style> blocks and markup are visible.
 * New: the real visitor IP behind Cloudflare. CF-Connecting-IP is used only when the request comes from Cloudflare's published ranges; X-Forwarded-For only from proxies you list under Settings > Network. The proxy address is stored as technical detail and included in the CSV and personal data exports.
+* New: "Sessions" view. A List / Sessions switch next to the filters (remembered per user) groups the log by login session: one collapsible row per session with the person or device, browser, account, time range (for example 10:33–10:42), number of changes and IP address. Pagination counts sessions; filters and search work inside sessions. The CSV export is unchanged.
+* New: repeated logins from the same device within 5 minutes are shown as one "logged in ×4" row in both views.
+* New: "Used a new device" is shown once per device, and a "Hide device events" option hides device entries entirely.
 * New: entries without a logged-in user are labelled "Customer (guest)", "System" with a WP-CLI or WP-Cron tag, or "Unknown visitor" for failed logins.
 * Changed: each row is simpler. The session, device ID, fingerprint, proxy and raw user agent are behind one "Technical details" toggle; the row shows only the browser and operating system.
 * Changed: the Devices tab is now People & devices.
@@ -189,7 +192,7 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 = 3.1.0 =
 
-Name devices and people right from the log, see compact diffs of long changes, and log the real visitor IP behind Cloudflare. Existing entries are kept.
+Name devices and people right from the log, review activity grouped by session, see compact diffs of long changes, and log the real visitor IP behind Cloudflare. Existing entries are kept.
 
 = 3.0.0 =
 

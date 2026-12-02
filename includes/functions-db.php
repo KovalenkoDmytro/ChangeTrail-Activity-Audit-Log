@@ -399,6 +399,187 @@ function kovalenko_admin_change_audit_query_logs(array $filters, bool $with_tota
 }
 
 /**
+ * WHERE clause for the log screen: the normal filters plus display rules that do not apply to the CSV export.
+ * "New device" shows only once per device (the first one), and device events can be hidden entirely.
+ * Column references are qualified with the kac_log alias so the correlated subquery stays unambiguous.
+ *
+ * @param array<string, mixed> $filters
+ */
+function kovalenko_admin_change_audit_list_where_sql(array $filters): string
+{
+    global $wpdb;
+
+    $clauses = [kovalenko_admin_change_audit_where_sql($filters)];
+    if (! empty($filters['hide_device_events'])) {
+        $clauses[] = "kac_log.event NOT IN ('device_new', 'device_matched')";
+    } else {
+        $clauses[] = $wpdb->prepare(
+            "NOT (kac_log.event = 'device_new' AND kac_log.device_id <> '' AND EXISTS (SELECT 1 FROM %i AS kac_first WHERE kac_first.event = 'device_new' AND kac_first.device_id = kac_log.device_id AND kac_first.id < kac_log.id))",
+            kovalenko_admin_change_audit_table()
+        );
+    }
+
+    return implode(' AND ', $clauses);
+}
+
+/**
+ * Log entries for the flat list view (paginated by entry).
+ *
+ * @param array<string, mixed> $filters
+ *
+ * @return array{items: list<object>, total: int}
+ */
+function kovalenko_admin_change_audit_query_list(array $filters): array
+{
+    global $wpdb;
+
+    $table = kovalenko_admin_change_audit_table();
+    $where = kovalenko_admin_change_audit_list_where_sql($filters);
+    $direction = ($filters['order'] ?? 'desc') === 'asc' ? 'ASC' : 'DESC';
+    $order_sql = ($filters['orderby'] ?? 'date') === 'user'
+        ? "kac_log.user_login {$direction}, kac_log.id {$direction}"
+        : "kac_log.created_at {$direction}, kac_log.id {$direction}";
+    $per_page = (int) ($filters['per_page'] ?? 20);
+    $offset = (max(1, (int) ($filters['paged'] ?? 1)) - 1) * $per_page;
+
+    // $where is assembled only from $wpdb->prepare() fragments and fixed SQL; $order_sql is a fixed whitelist.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+    $items = $wpdb->get_results($wpdb->prepare("SELECT kac_log.* FROM %i AS kac_log WHERE {$where} ORDER BY {$order_sql} LIMIT %d OFFSET %d", $table, $per_page, $offset));
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+    $total = (int) $wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM %i AS kac_log WHERE {$where}", $table));
+
+    return [
+        'items' => is_array($items) ? $items : [],
+        'total' => $total,
+    ];
+}
+
+/**
+ * Log entries grouped by login session, paginated by session. Entries without a session (WP-CLI, cron,
+ * visitors) form a group of their own. Filters and search apply to the entries inside the groups.
+ *
+ * @param array<string, mixed> $filters
+ *
+ * @return array{groups: list<array{key: string, started: string, ended: string, items: list<object>}>, total: int}
+ */
+function kovalenko_admin_change_audit_query_sessions(array $filters): array
+{
+    global $wpdb;
+
+    $table = kovalenko_admin_change_audit_table();
+    $where = kovalenko_admin_change_audit_list_where_sql($filters);
+    $direction = ($filters['order'] ?? 'desc') === 'asc' ? 'ASC' : 'DESC';
+    $per_page = (int) ($filters['per_page'] ?? 20);
+    $offset = (max(1, (int) ($filters['paged'] ?? 1)) - 1) * $per_page;
+    $solo = "CASE WHEN kac_log.session_hash = '' THEN kac_log.id ELSE 0 END";
+
+    // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $where is built from prepare() fragments; $solo and $direction are fixed SQL.
+    $groups = $wpdb->get_results($wpdb->prepare(
+        "SELECT kac_log.session_hash AS session_hash, {$solo} AS solo_id, MIN(kac_log.created_at) AS started, MAX(kac_log.created_at) AS ended, MAX(kac_log.id) AS last_id
+        FROM %i AS kac_log WHERE {$where}
+        GROUP BY kac_log.session_hash, {$solo}
+        ORDER BY ended {$direction}, last_id {$direction} LIMIT %d OFFSET %d",
+        $table,
+        $per_page,
+        $offset
+    ));
+    $total = (int) $wpdb->get_var($wpdb->prepare(
+        "SELECT COUNT(*) FROM (SELECT 1 AS one FROM %i AS kac_log WHERE {$where} GROUP BY kac_log.session_hash, {$solo}) AS kac_groups",
+        $table
+    ));
+
+    $sessions = [];
+    $solos = [];
+    $result = [];
+    foreach (is_array($groups) ? $groups : [] as $group) {
+        $key = (string) $group->session_hash !== '' ? 's:' . (string) $group->session_hash : 'e:' . (int) $group->solo_id;
+        $result[$key] = ['key' => $key, 'started' => (string) $group->started, 'ended' => (string) $group->ended, 'items' => []];
+        if ((string) $group->session_hash !== '') {
+            $sessions[] = (string) $group->session_hash;
+        } else {
+            $solos[] = (int) $group->solo_id;
+        }
+    }
+
+    if ($result !== []) {
+        $in = [];
+        $args = [$table];
+        if ($sessions !== []) {
+            $in[] = 'kac_log.session_hash IN (' . implode(',', array_fill(0, count($sessions), '%s')) . ')';
+            $args = array_merge($args, $sessions);
+        }
+        if ($solos !== []) {
+            $in[] = 'kac_log.id IN (' . implode(',', array_fill(0, count($solos), '%d')) . ')';
+            $args = array_merge($args, $solos);
+        }
+        $in_sql = implode(' OR ', $in);
+        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Placeholders are generated above.
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT kac_log.* FROM %i AS kac_log WHERE {$where} AND ({$in_sql}) ORDER BY kac_log.created_at {$direction}, kac_log.id {$direction} LIMIT 2000",
+            ...$args
+        ));
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $key = (string) $row->session_hash !== '' ? 's:' . (string) $row->session_hash : 'e:' . (int) $row->id;
+            if (isset($result[$key])) {
+                $result[$key]['items'][] = $row;
+            }
+        }
+    }
+    // phpcs:enable
+
+    return [
+        'groups' => array_values($result),
+        'total' => $total,
+    ];
+}
+
+/**
+ * Folds consecutive "logged in" entries from the same device and account within five minutes into one
+ * entry with ->kac_repeat (count) and ->kac_first / ->kac_last (UTC times). Works on one page of entries.
+ *
+ * @param list<object> $items
+ *
+ * @return list<object>
+ */
+function kovalenko_admin_change_audit_collapse_logins(array $items): array
+{
+    $result = [];
+    $previous = null;
+    foreach ($items as $item) {
+        $is_login = (string) $item->event === 'user_login' && (string) $item->device_id !== '';
+        if ($is_login && $previous !== null && (string) $previous->event === 'user_login'
+            && (string) $previous->device_id === (string) $item->device_id
+            && (int) $previous->user_id === (int) $item->user_id) {
+            $edge = strtotime((string) ($previous->kac_edge ?? $previous->created_at) . ' UTC');
+            $time = strtotime((string) $item->created_at . ' UTC');
+            if ($edge !== false && $time !== false && abs($edge - $time) <= 5 * MINUTE_IN_SECONDS) {
+                $previous->kac_repeat = (int) ($previous->kac_repeat ?? 1) + 1;
+                $previous->kac_edge = (string) $item->created_at;
+                $times = [(string) $previous->kac_first, (string) $previous->kac_last, (string) $item->created_at];
+                sort($times);
+                $previous->kac_first = $times[0];
+                $previous->kac_last = $times[2];
+                continue;
+            }
+        }
+
+        if ($is_login) {
+            $item->kac_first = (string) $item->created_at;
+            $item->kac_last = (string) $item->created_at;
+        }
+        $result[] = $item;
+        // The "new device" note written right after a login must not break a run of logins.
+        $is_device_note = in_array((string) $item->event, ['device_new', 'device_matched'], true)
+            && $previous !== null && (string) $previous->device_id === (string) $item->device_id;
+        if (! $is_device_note) {
+            $previous = $item;
+        }
+    }
+
+    return $result;
+}
+
+/**
  * Number of rows per event, used for the view counts.
  *
  * @return array<string, int>

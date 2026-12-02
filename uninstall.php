@@ -54,3 +54,5 @@ if (is_multisite()) {
 // User meta is network-wide.
 delete_metadata('user', 0, 'kovalenko_admin_change_audit_unlocked_until', '', true);
 delete_metadata('user', 0, 'kovalenko_admin_change_audit_per_page', '', true);
+delete_metadata('user', 0, 'kovalenko_admin_change_audit_view', '', true);
+delete_metadata('user', 0, 'kovalenko_admin_change_audit_hide_device_events', '', true);

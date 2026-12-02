@@ -19,6 +19,38 @@
         });
     }
 
+    /* Session view: expand / collapse groups. */
+    function setGroup(toggle, open) {
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        (toggle.getAttribute('aria-controls') || '').split(' ').forEach(function (id) {
+            var row = id ? document.getElementById(id) : null;
+            if (row) {
+                row.hidden = !open;
+            }
+        });
+        var header = toggle.closest('tr');
+        if (header) {
+            header.classList.toggle('is-open', open);
+        }
+    }
+
+    document.addEventListener('click', function (event) {
+        var toggle = event.target.closest('.kac-group-toggle');
+        if (toggle) {
+            setGroup(toggle, toggle.getAttribute('aria-expanded') !== 'true');
+            return;
+        }
+        var all = event.target.closest('.kac-groups-all');
+        if (all) {
+            var toggles = document.querySelectorAll('.kac-group-toggle');
+            var open = Array.prototype.some.call(toggles, function (t) { return t.getAttribute('aria-expanded') !== 'true'; });
+            Array.prototype.forEach.call(toggles, function (t) { setGroup(t, open); });
+            Array.prototype.forEach.call(document.querySelectorAll('.kac-groups-all'), function (b) {
+                b.textContent = b.getAttribute(open ? 'data-kac-collapse' : 'data-kac-expand');
+            });
+        }
+    });
+
     /* Naming popover. */
     var config = window.kovalenkoAdminChangeAudit;
     var popover = document.getElementById('kac-name-popover');

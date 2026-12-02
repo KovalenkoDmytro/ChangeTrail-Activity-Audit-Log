@@ -238,6 +238,10 @@ function kovalenko_admin_change_audit_render_log(Kovalenko_Admin_Change_Audit_Ad
     $table->search_box(__('Search log', 'kovalenko-admin-change-audit'), 'kac-search');
     $table->display();
     echo '</form>';
+    if ($table->view() === 'sessions') {
+        // Without JavaScript, session entries stay visible.
+        echo '<noscript><style>.kac-wrap tr.kac-group-child[hidden]{display:table-row}</style></noscript>';
+    }
     kovalenko_admin_change_audit_render_name_popover();
 
     echo '<p class="description">' . esc_html(sprintf(

@@ -32,6 +32,18 @@ ChangeTrail works fully inside your WordPress site. It doesn't need an account a
 
 Install and activate ChangeTrail from **Plugins > Add New**, then open **Tools > ChangeTrail** to see your activity log.
 
+## Releasing
+
+Releases to WordPress.org are made with `bin/release-wordpress-org.sh` (needs `svn` and `rsync`; on macOS `brew install subversion`).
+
+1. Bump `Version:` in `activity-logger-site-owners.php` and `Stable tag:` in `readme.txt` (they must match), update the changelog, commit on `main`.
+2. Preview: `bin/release-wordpress-org.sh --dry-run`. It builds the package, updates the SVN working copy, shows what would be committed and then undoes the local SVN changes.
+3. Release: `WPORG_USER=your-wporg-username bin/release-wordpress-org.sh`. After the summary it asks for confirmation; svn asks for the password (the script never stores it).
+
+The script stops if the versions differ or `tags/<version>` already exists, and asks before continuing on a dirty tree or a branch other than `main`. It syncs the built trunk with `rsync --delete`, copies the banner and icons from `wordpress-org-build/assets` to `/assets` (files that exist only in SVN, such as screenshots, are kept) with the right `svn:mime-type`, runs `svn add`/`svn rm`, and copies trunk to `tags/<version>`.
+
+The SVN working copy is `~/svn/kovalenko-admin-change-audit` by default; set `SVN_DIR` to use another folder. `SVN_URL` can point to a test repository. The `bin/` folder is not part of the plugin package.
+
 ## License
 
 GPLv2 or later.

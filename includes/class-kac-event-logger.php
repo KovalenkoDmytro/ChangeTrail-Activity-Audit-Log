@@ -750,10 +750,10 @@ final class Kovalenko_Admin_Change_Audit_Event_Logger
         }
 
         if (is_array($value) || is_object($value)) {
-            $value = (string) wp_json_encode($value);
+            $value = $this->json_value($value);
         }
 
-        return kovalenko_admin_change_audit_truncate((string) $value);
+        return kovalenko_admin_change_audit_capture_value((string) $value);
     }
 
     /**
@@ -846,10 +846,25 @@ final class Kovalenko_Admin_Change_Audit_Event_Logger
         }
 
         if (is_array($value) || is_object($value)) {
-            return kovalenko_admin_change_audit_truncate((string) wp_json_encode($value));
+            return kovalenko_admin_change_audit_capture_value($this->json_value($value));
         }
 
-        return kovalenko_admin_change_audit_truncate((string) $value);
+        return kovalenko_admin_change_audit_capture_value((string) $value);
+    }
+
+    /**
+     * JSON for an array or object value. Long ones are pretty-printed so the stored diff is line by line.
+     */
+    private function json_value(mixed $value): string
+    {
+        $compact = (string) wp_json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (strlen($compact) <= Kovalenko_Admin_Change_Audit_Diff::LONG_THRESHOLD) {
+            return $compact;
+        }
+
+        $pretty = wp_json_encode($value, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        return is_string($pretty) ? $pretty : $compact;
     }
 
     /**
@@ -885,6 +900,17 @@ final class Kovalenko_Admin_Change_Audit_Event_Logger
                 continue;
             }
 
+            if ($kind === 'content' && Kovalenko_Admin_Change_Audit_Diff::is_long($old, $new)) {
+                // Long content is stored as a diff of the raw HTML, so changes inside <style> blocks,
+                // attributes or markup are visible too.
+                $details[] = [
+                    'label' => $label,
+                    'before' => kovalenko_admin_change_audit_capture_value($old),
+                    'after' => kovalenko_admin_change_audit_capture_value($new),
+                ];
+                continue;
+            }
+
             $details[] = [
                 'label' => $label,
                 'before' => $this->field_value($kind, $old),
@@ -902,7 +928,7 @@ final class Kovalenko_Admin_Change_Audit_Event_Logger
                 $plain = trim(wp_strip_all_tags($value, false));
                 $plain = (string) preg_replace("/\n{3,}/", "\n\n", $plain !== '' ? $plain : $value);
 
-                return kovalenko_admin_change_audit_truncate($plain);
+                return kovalenko_admin_change_audit_capture_value($plain);
             case 'status':
                 $status = get_post_status_object($value);
 
@@ -918,7 +944,7 @@ final class Kovalenko_Admin_Change_Audit_Event_Logger
 
                 return $user instanceof WP_User ? $user->user_login : $value;
             default:
-                return kovalenko_admin_change_audit_truncate($value);
+                return kovalenko_admin_change_audit_capture_value($value);
         }
     }
 }

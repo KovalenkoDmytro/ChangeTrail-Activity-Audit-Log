@@ -21,6 +21,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
     private const ACTION_DELETE_ALL = 'kovalenko_admin_change_audit_delete_all';
     private const ACTION_SAVE_DEVICES = 'kovalenko_admin_change_audit_save_devices';
     private const ACTION_FORGET_DEVICE = 'kovalenko_admin_change_audit_forget_device';
+    private const AJAX_NAME_DEVICE = 'kovalenko_admin_change_audit_name_device';
 
     private string $hook_suffix = '';
 
@@ -45,6 +46,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
         add_action('admin_post_' . self::ACTION_DELETE_ALL, [$this, 'handle_delete_all']);
         add_action('admin_post_' . self::ACTION_SAVE_DEVICES, [$this, 'handle_save_devices']);
         add_action('admin_post_' . self::ACTION_FORGET_DEVICE, [$this, 'handle_forget_device']);
+        add_action('wp_ajax_' . self::AJAX_NAME_DEVICE, [$this, 'handle_ajax_name_device']);
         add_filter('set-screen-option', [$this, 'save_screen_option'], 10, 3);
         add_filter('set_screen_option_' . self::PER_PAGE_OPTION, [$this, 'save_screen_option'], 10, 3);
         add_filter('plugin_action_links_' . plugin_basename($this->plugin_file), [$this, 'plugin_action_links']);
@@ -163,11 +165,10 @@ final class Kovalenko_Admin_Change_Audit_Admin
         }
 
         $base = plugin_dir_path($this->plugin_file);
-        wp_enqueue_style('revisions');
         wp_enqueue_style(
             'kovalenko-admin-change-audit',
             plugins_url('assets/admin.css', $this->plugin_file),
-            ['revisions'],
+            [],
             (string) filemtime($base . 'assets/admin.css')
         );
         wp_enqueue_script(
@@ -177,6 +178,12 @@ final class Kovalenko_Admin_Change_Audit_Admin
             (string) filemtime($base . 'assets/admin.js'),
             ['in_footer' => true]
         );
+        wp_localize_script('kovalenko-admin-change-audit', 'kovalenkoAdminChangeAudit', [
+            'ajaxUrl' => admin_url('admin-ajax.php'),
+            'nameAction' => self::AJAX_NAME_DEVICE,
+            'nameNonce' => wp_create_nonce(self::AJAX_NAME_DEVICE),
+            'saveError' => __('The name could not be saved. Reload the page and try again.', 'kovalenko-admin-change-audit'),
+        ]);
     }
 
     /**
@@ -268,6 +275,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
             'event' => $filters['event'] ?? '',
             'user' => isset($filters['user_id']) && $filters['user_id'] >= 0 ? (string) $filters['user_id'] : '',
             'device' => $filters['device'] ?? '',
+            'person' => $filters['person'] ?? '',
             'object_type' => $filters['object_type'] ?? '',
             'object_id' => ! empty($filters['object_id']) ? (string) $filters['object_id'] : '',
             'start_date' => $filters['start_date'] ?? '',
@@ -333,6 +341,8 @@ final class Kovalenko_Admin_Change_Audit_Admin
             'unlock_hours' => isset($_POST['unlock_hours']) ? absint($_POST['unlock_hours']) : 12,
             'keep_data' => ! empty($_POST['keep_data']),
             'fingerprinting' => ! empty($_POST['fingerprinting']),
+            'proxy_mode' => isset($_POST['proxy_mode']) ? sanitize_key(wp_unslash($_POST['proxy_mode'])) : Kovalenko_Admin_Change_Audit_Proxy::MODE_AUTO,
+            'trusted_proxies' => isset($_POST['trusted_proxies']) ? sanitize_textarea_field(wp_unslash($_POST['trusted_proxies'])) : '',
         ];
         $timezone = isset($_POST['timezone']) ? sanitize_text_field(wp_unslash($_POST['timezone'])) : '';
         $new_owner = isset($_POST['owner']) ? absint($_POST['owner']) : 0;
@@ -445,6 +455,8 @@ final class Kovalenko_Admin_Change_Audit_Admin
             'admin_bar' => [__('Toolbar link', 'kovalenko-admin-change-audit'), $yes_no],
             'keep_data' => [__('Keep data on uninstall', 'kovalenko-admin-change-audit'), $yes_no],
             'fingerprinting' => [__('Device fingerprint', 'kovalenko-admin-change-audit'), $yes_no],
+            'proxy_mode' => [__('Visitor IP behind a proxy', 'kovalenko-admin-change-audit'), static fn ($value): string => (string) $value],
+            'trusted_proxies' => [__('Trusted proxies', 'kovalenko-admin-change-audit'), $list],
         ];
 
         $changes = [];
@@ -488,30 +500,95 @@ final class Kovalenko_Admin_Change_Audit_Admin
         $this->require_owner();
         check_admin_referer(self::ACTION_SAVE_DEVICES);
 
-        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Keys are validated and values sanitized below.
+        // phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Keys are validated and values sanitized in save_identity().
         $labels = isset($_POST['labels']) && is_array($_POST['labels']) ? wp_unslash($_POST['labels']) : [];
+        $persons = isset($_POST['persons']) && is_array($_POST['persons']) ? wp_unslash($_POST['persons']) : [];
+        $colors = isset($_POST['colors']) && is_array($_POST['colors']) ? wp_unslash($_POST['colors']) : [];
+        // phpcs:enable
         foreach ($labels as $device_id => $label) {
             $device_id = sanitize_key((string) $device_id);
-            $device = Kovalenko_Admin_Change_Audit_Devices::get($device_id);
-            if ($device === null) {
-                continue;
-            }
-
-            $label = substr(sanitize_text_field((string) $label), 0, 100);
-            if ($label === (string) $device->label) {
-                continue;
-            }
-
-            Kovalenko_Admin_Change_Audit_Devices::rename($device_id, $label);
-            kovalenko_admin_change_audit_record_event('changetrail_device_updated', [
-                'object_type' => 'device',
-                'object_label' => Kovalenko_Admin_Change_Audit_Devices::code($device_id),
-                'details' => [['label' => __('Name', 'kovalenko-admin-change-audit'), 'before' => (string) $device->label, 'after' => $label]],
-            ]);
+            $this->save_identity(
+                $device_id,
+                (string) $label,
+                (string) ($persons[$device_id] ?? ''),
+                (string) ($colors[$device_id] ?? '')
+            );
         }
 
         wp_safe_redirect(add_query_arg('devices-updated', '1', $this->page_url('devices')));
         exit;
+    }
+
+    /**
+     * Saves person, device name and colour, and logs what changed. Returns the updated device or null.
+     */
+    private function save_identity(string $device_id, string $label, string $person, string $color): ?object
+    {
+        $device = Kovalenko_Admin_Change_Audit_Devices::get($device_id);
+        if ($device === null) {
+            return null;
+        }
+
+        $label = substr(sanitize_text_field($label), 0, 100);
+        $person = substr(sanitize_text_field($person), 0, 100);
+        $color = sanitize_key($color);
+        if (! isset(Kovalenko_Admin_Change_Audit_Devices::colors()[$color])) {
+            $color = '';
+        }
+
+        $changes = [];
+        if ($person !== (string) ($device->person ?? '')) {
+            $changes[] = ['label' => __('Person', 'kovalenko-admin-change-audit'), 'before' => (string) ($device->person ?? ''), 'after' => $person];
+        }
+        if ($label !== (string) $device->label) {
+            $changes[] = ['label' => __('Name', 'kovalenko-admin-change-audit'), 'before' => (string) $device->label, 'after' => $label];
+        }
+        if ($color !== (string) ($device->color ?? '')) {
+            $changes[] = ['label' => __('Colour', 'kovalenko-admin-change-audit'), 'before' => (string) ($device->color ?? ''), 'after' => $color];
+        }
+        if ($changes === []) {
+            return $device;
+        }
+
+        Kovalenko_Admin_Change_Audit_Devices::update_identity($device_id, $label, $person, $color);
+        kovalenko_admin_change_audit_record_event('changetrail_device_updated', [
+            'object_type' => 'device',
+            'object_label' => Kovalenko_Admin_Change_Audit_Devices::code($device_id),
+            'details' => $changes,
+        ]);
+
+        return Kovalenko_Admin_Change_Audit_Devices::get($device_id);
+    }
+
+    /**
+     * Naming popover in the log: saves and returns the new badge HTML for every row of that device.
+     */
+    public function handle_ajax_name_device(): void
+    {
+        check_ajax_referer(self::AJAX_NAME_DEVICE, 'nonce');
+        if (! Kovalenko_Admin_Change_Audit_Access::is_owner() || ! Kovalenko_Admin_Change_Audit_Access::is_unlocked()) {
+            wp_send_json_error(null, 403);
+        }
+
+        // phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized in save_identity().
+        $device_id = isset($_POST['device']) ? sanitize_key(wp_unslash($_POST['device'])) : '';
+        $label = isset($_POST['label']) ? (string) wp_unslash($_POST['label']) : '';
+        $person = isset($_POST['person']) ? (string) wp_unslash($_POST['person']) : '';
+        $color = isset($_POST['color']) ? (string) wp_unslash($_POST['color']) : '';
+        // phpcs:enable
+
+        if (! Kovalenko_Admin_Change_Audit_Devices::is_valid_id($device_id)) {
+            wp_send_json_error(null, 400);
+        }
+
+        $device = $this->save_identity($device_id, $label, $person, $color);
+        if ($device === null) {
+            wp_send_json_error(null, 404);
+        }
+
+        wp_send_json_success([
+            'html' => kovalenko_admin_change_audit_device_badge($device_id, $device),
+        ]);
     }
 
     public function handle_forget_device(): void
@@ -565,6 +642,8 @@ final class Kovalenko_Admin_Change_Audit_Admin
             __('Object type', 'kovalenko-admin-change-audit'),
             __('Object ID', 'kovalenko-admin-change-audit'),
             __('IP address', 'kovalenko-admin-change-audit'),
+            __('Proxy IP address', 'kovalenko-admin-change-audit'),
+            __('Person', 'kovalenko-admin-change-audit'),
             __('Device', 'kovalenko-admin-change-audit'),
             __('Device ID', 'kovalenko-admin-change-audit'),
             __('Browser', 'kovalenko-admin-change-audit'),
@@ -584,21 +663,36 @@ final class Kovalenko_Admin_Change_Audit_Admin
                 $device_id = (string) $row->device_id;
                 $agent = Kovalenko_Admin_Change_Audit_Devices::parse_user_agent((string) $row->user_agent);
                 $changes = array_map(
-                    static fn (array $detail): string => sprintf('%s: %s → %s', $detail['label'], $detail['before'], $detail['after']),
+                    static function (array $detail): string {
+                        if (isset($detail['diff'])) {
+                            return $detail['label'] . ":\n" . Kovalenko_Admin_Change_Audit_Diff::to_text($detail['diff']);
+                        }
+
+                        return sprintf('%s: %s → %s', $detail['label'], $detail['before'], $detail['after']);
+                    },
                     kovalenko_admin_change_audit_decode_details(is_string($row->details) ? $row->details : null)
                 );
+                $device = $devices[$device_id] ?? null;
+                if ((int) $row->user_id === 0) {
+                    [$actor, $actor_note] = kovalenko_admin_change_audit_anonymous_actor($row);
+                    $actor = trim($actor . ($actor_note !== '' ? ' (' . $actor_note . ')' : ''));
+                } else {
+                    $actor = (string) $row->user_login !== '' ? (string) $row->user_login : '#' . (int) $row->user_id;
+                }
 
                 $this->csv_line([
                     (string) $row->id,
                     kovalenko_admin_change_audit_format_timestamp((string) $row->created_at),
                     (string) $row->created_at,
-                    (string) $row->user_login !== '' ? (string) $row->user_login : ((int) $row->user_id === 0 ? __('System', 'kovalenko-admin-change-audit') : '#' . (int) $row->user_id),
+                    $actor,
                     $events[(string) $row->event]['name'] ?? (string) $row->event,
                     (string) $row->activity,
                     (string) $row->object_type,
                     (int) $row->object_id > 0 ? (string) $row->object_id : '',
                     (string) $row->ip_address,
-                    Kovalenko_Admin_Change_Audit_Devices::label($devices[$device_id] ?? null, $device_id),
+                    (string) ($row->proxy_ip ?? ''),
+                    $device !== null ? (string) ($device->person ?? '') : '',
+                    Kovalenko_Admin_Change_Audit_Devices::label($device, $device_id),
                     $device_id,
                     $agent['browser'],
                     $agent['os'],

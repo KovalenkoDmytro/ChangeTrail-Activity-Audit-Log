@@ -27,7 +27,7 @@ final class Kovalenko_Admin_Change_Audit_Privacy
         }
 
         $content = '<p class="privacy-policy-tutorial">' . esc_html__('Suggested text for sites that use ChangeTrail:', 'kovalenko-admin-change-audit') . '</p>'
-            . '<p>' . esc_html__('When you log in to this site, or change content or settings while logged in, we keep an activity log entry with your username, the action, the date and time, and your IP address. Failed login attempts are logged with the username that was tried and the IP address. To tell apart computers that share one account, each entry also records a random device cookie (kovalenko_admin_change_audit_device, kept for two years), a short one-way hash of the login session and the browser user agent. Unless the site owner turns it off, a script in the dashboard also reads device characteristics (screen size, colour depth, timezone, language, CPU cores, memory, graphics card, touch support and platform) and stores them with a hash as a device fingerprint. This log is used to keep the site secure and to understand changes. It is stored only on this site and is deleted automatically after the retention period set by the site owner.', 'kovalenko-admin-change-audit') . '</p>';
+            . '<p>' . esc_html__('When you log in to this site, or change content or settings while logged in, we keep an activity log entry with your username, the action, the date and time, and your IP address (when the site is behind Cloudflare or another trusted proxy, also the address of the proxy server). The site owner can name the computers used with an account, for example with the name of the person who uses them. Failed login attempts are logged with the username that was tried and the IP address. To tell apart computers that share one account, each entry also records a random device cookie (kovalenko_admin_change_audit_device, kept for two years), a short one-way hash of the login session and the browser user agent. Unless the site owner turns it off, a script in the dashboard also reads device characteristics (screen size, colour depth, timezone, language, CPU cores, memory, graphics card, touch support and platform) and stores them with a hash as a device fingerprint. This log is used to keep the site secure and to understand changes. It is stored only on this site and is deleted automatically after the retention period set by the site owner.', 'kovalenko-admin-change-audit') . '</p>';
 
         wp_add_privacy_policy_content('ChangeTrail – Activity & Audit Log', wp_kses_post($content));
     }
@@ -76,7 +76,7 @@ final class Kovalenko_Admin_Change_Audit_Privacy
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $rows = $wpdb->get_results($wpdb->prepare(
-            'SELECT id, activity, ip_address, created_at, device_id, session_hash, user_agent FROM %i WHERE user_id = %d ORDER BY id ASC LIMIT %d OFFSET %d',
+            'SELECT id, activity, details, ip_address, proxy_ip, created_at, device_id, session_hash, user_agent FROM %i WHERE user_id = %d ORDER BY id ASC LIMIT %d OFFSET %d',
             kovalenko_admin_change_audit_table(),
             (int) $user->ID,
             self::PAGE_SIZE,
@@ -85,6 +85,12 @@ final class Kovalenko_Admin_Change_Audit_Privacy
 
         $data = [];
         foreach ((array) $rows as $row) {
+            $changes = [];
+            foreach (kovalenko_admin_change_audit_decode_details(is_string($row->details) ? $row->details : null) as $detail) {
+                $changes[] = isset($detail['diff'])
+                    ? $detail['label'] . ":\n" . Kovalenko_Admin_Change_Audit_Diff::to_text($detail['diff'])
+                    : sprintf('%s: %s → %s', $detail['label'], $detail['before'], $detail['after']);
+            }
             $data[] = [
                 'group_id' => 'changetrail-activity-log',
                 'group_label' => __('Activity log', 'kovalenko-admin-change-audit'),
@@ -93,6 +99,8 @@ final class Kovalenko_Admin_Change_Audit_Privacy
                     ['name' => __('Date (UTC)', 'kovalenko-admin-change-audit'), 'value' => (string) $row->created_at],
                     ['name' => __('Activity', 'kovalenko-admin-change-audit'), 'value' => (string) $row->activity],
                     ['name' => __('IP address', 'kovalenko-admin-change-audit'), 'value' => (string) $row->ip_address],
+                    ['name' => __('Proxy IP address', 'kovalenko-admin-change-audit'), 'value' => (string) $row->proxy_ip],
+                    ['name' => __('Changes', 'kovalenko-admin-change-audit'), 'value' => implode("\n\n", $changes)],
                     ['name' => __('Device ID', 'kovalenko-admin-change-audit'), 'value' => (string) $row->device_id],
                     ['name' => __('Session', 'kovalenko-admin-change-audit'), 'value' => (string) $row->session_hash],
                     ['name' => __('User agent', 'kovalenko-admin-change-audit'), 'value' => (string) $row->user_agent],
@@ -106,6 +114,7 @@ final class Kovalenko_Admin_Change_Audit_Privacy
                 $item = [
                     ['name' => __('Device ID', 'kovalenko-admin-change-audit'), 'value' => (string) $device->device_id],
                     ['name' => __('Name', 'kovalenko-admin-change-audit'), 'value' => (string) $device->label],
+                    ['name' => __('Person', 'kovalenko-admin-change-audit'), 'value' => (string) ($device->person ?? '')],
                     ['name' => __('First seen (UTC)', 'kovalenko-admin-change-audit'), 'value' => (string) $device->first_seen],
                     ['name' => __('Last seen (UTC)', 'kovalenko-admin-change-audit'), 'value' => (string) $device->last_seen],
                     ['name' => __('Last user agent', 'kovalenko-admin-change-audit'), 'value' => (string) $device->last_user_agent],
@@ -165,11 +174,12 @@ final class Kovalenko_Admin_Change_Audit_Privacy
 
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $updated = $wpdb->query($wpdb->prepare(
-            'UPDATE %i SET activity = REPLACE(activity, %s, %s), user_id = 0, user_login = %s, ip_address = %s, device_id = %s, session_hash = %s, user_agent = %s WHERE user_id = %d LIMIT %d',
+            'UPDATE %i SET activity = REPLACE(activity, %s, %s), user_id = 0, user_login = %s, ip_address = %s, proxy_ip = %s, device_id = %s, session_hash = %s, user_agent = %s WHERE user_id = %d LIMIT %d',
             $table,
             $user->user_login,
             $anonymous,
             $anonymous,
+            '',
             '',
             '',
             '',

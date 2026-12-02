@@ -45,6 +45,107 @@ function kovalenko_admin_change_audit_device_key(string $device_id): string
     return 'device:' . $device_id;
 }
 
+/**
+ * Pill around already-escaped HTML with an explicit hue.
+ */
+function kovalenko_admin_change_audit_pill_hue(string $inner_html, int $hue, string $class = ''): string
+{
+    return '<span class="kac-pill' . ($class !== '' ? ' ' . esc_attr($class) : '') . '" style="' . esc_attr('--kac-hue:' . $hue) . '">' . $inner_html . '</span>';
+}
+
+/**
+ * Who used a device: coloured initials avatar plus the person/device name, or "Unnamed device #7B56".
+ * With $editable, a "Name" / "Rename" button opens the naming popover. Wrapped in data-kac-device so the
+ * popover can refresh every badge of that device on the page.
+ */
+function kovalenko_admin_change_audit_device_badge(string $device_id, ?object $device, bool $editable = true): string
+{
+    $hue = Kovalenko_Admin_Change_Audit_Devices::hue($device, $device_id);
+    $name = Kovalenko_Admin_Change_Audit_Devices::display_name($device);
+    $code = Kovalenko_Admin_Change_Audit_Devices::code($device_id);
+    $url = add_query_arg('device', $device_id, kovalenko_admin_change_audit()->admin()->page_url());
+
+    $html = '<span class="kac-who' . ($name === '' ? ' kac-who-unnamed' : '') . '" data-kac-device="' . esc_attr($device_id) . '" style="' . esc_attr('--kac-hue:' . $hue) . '">';
+    $html .= '<span class="kac-avatar" aria-hidden="true">' . esc_html(Kovalenko_Admin_Change_Audit_Devices::initials($device)) . '</span>';
+    $html .= '<span class="kac-who-text">';
+    if ($name !== '') {
+        $html .= '<a class="kac-who-name" href="' . esc_url($url) . '" title="' . esc_attr($code) . '">' . esc_html($name) . '</a>';
+    } else {
+        $html .= '<a class="kac-who-name" href="' . esc_url($url) . '">' . esc_html__('Unnamed device', 'kovalenko-admin-change-audit') . '</a> <span class="kac-code">' . esc_html($code) . '</span>';
+    }
+    $html .= '</span>';
+
+    if ($editable && $device !== null) {
+        $html .= ' <button type="button" class="button-link kac-name-device"'
+            . ' data-device="' . esc_attr($device_id) . '"'
+            . ' data-code="' . esc_attr($code) . '"'
+            . ' data-person="' . esc_attr((string) ($device->person ?? '')) . '"'
+            . ' data-label="' . esc_attr((string) $device->label) . '"'
+            . ' data-color="' . esc_attr((string) ($device->color ?? '')) . '"'
+            . ' aria-haspopup="dialog">'
+            . ($name === '' ? esc_html__('Name this device', 'kovalenko-admin-change-audit') : '<span class="dashicons dashicons-edit" aria-hidden="true"></span><span class="screen-reader-text">' . esc_html__('Rename device', 'kovalenko-admin-change-audit') . '</span>')
+            . '</button>';
+    }
+
+    return $html . '</span>';
+}
+
+/**
+ * The naming popover, printed once per screen and moved next to the clicked button by admin.js.
+ */
+function kovalenko_admin_change_audit_render_name_popover(): void
+{
+    echo '<div id="kac-name-popover" class="kac-popover" role="dialog" aria-modal="false" aria-labelledby="kac-name-title" hidden>';
+    echo '<form>';
+    echo '<h3 id="kac-name-title">' . esc_html__('Who uses this device?', 'kovalenko-admin-change-audit') . ' <span class="kac-code" data-kac-field="code"></span></h3>';
+    echo '<p><label for="kac-pop-person">' . esc_html__('Person', 'kovalenko-admin-change-audit') . '</label><br>';
+    echo '<input type="text" id="kac-pop-person" name="person" class="regular-text" maxlength="100" list="kac-persons" placeholder="' . esc_attr__('e.g. Olena', 'kovalenko-admin-change-audit') . '"></p>';
+    echo '<datalist id="kac-persons">';
+    foreach (Kovalenko_Admin_Change_Audit_Devices::persons() as $person) {
+        echo '<option value="' . esc_attr($person) . '"></option>';
+    }
+    echo '</datalist>';
+    echo '<p><label for="kac-pop-label">' . esc_html__('Device name (optional)', 'kovalenko-admin-change-audit') . '</label><br>';
+    echo '<input type="text" id="kac-pop-label" name="label" class="regular-text" maxlength="100" placeholder="' . esc_attr__('e.g. office MacBook', 'kovalenko-admin-change-audit') . '"></p>';
+    echo '<fieldset class="kac-colors"><legend>' . esc_html__('Colour', 'kovalenko-admin-change-audit') . '</legend>';
+    echo '<label class="kac-swatch kac-swatch-auto"><input type="radio" name="color" value=""> <span>' . esc_html__('Auto', 'kovalenko-admin-change-audit') . '</span></label>';
+    foreach (Kovalenko_Admin_Change_Audit_Devices::colors() as $color => $hue) {
+        echo '<label class="kac-swatch" style="' . esc_attr('--kac-hue:' . $hue) . '"><input type="radio" name="color" value="' . esc_attr($color) . '"><span class="screen-reader-text">' . esc_html(ucfirst($color)) . '</span></label>';
+    }
+    echo '</fieldset>';
+    echo '<p class="description">' . esc_html__('Shown instead of the device code everywhere in the log, filters and exports.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '<p class="kac-popover-actions"><button type="submit" class="button button-primary">' . esc_html__('Save', 'kovalenko-admin-change-audit') . '</button> ';
+    echo '<button type="button" class="button kac-popover-cancel">' . esc_html__('Cancel', 'kovalenko-admin-change-audit') . '</button> <span class="spinner"></span></p>';
+    echo '<p class="kac-popover-error notice-error" role="alert" hidden></p>';
+    echo '</form></div>';
+}
+
+/**
+ * Who acted when no one was logged in: WP-CLI, cron, a failed login, or a visitor / customer on the site.
+ *
+ * @param object $item
+ *
+ * @return array{0: string, 1: string} Label and a short tag.
+ */
+function kovalenko_admin_change_audit_anonymous_actor(object $item): array
+{
+    $parsed = Kovalenko_Admin_Change_Audit_Devices::parse_user_agent((string) ($item->user_agent ?? ''));
+    $browser = $parsed['browser'];
+
+    if ((string) $item->event === 'user_login_failed') {
+        return [__('Unknown visitor', 'kovalenko-admin-change-audit'), ''];
+    }
+    if (str_starts_with($browser, 'WP-CLI')) {
+        return [__('System', 'kovalenko-admin-change-audit'), $browser];
+    }
+    if (str_starts_with($browser, 'WP-Cron') || $browser === '' || str_starts_with($browser, 'curl')) {
+        return [__('System', 'kovalenko-admin-change-audit'), $browser !== '' ? $browser : __('Background task', 'kovalenko-admin-change-audit')];
+    }
+
+    // A real browser that was not logged in: a shop customer or a visitor submitting a form.
+    return [__('Customer (guest)', 'kovalenko-admin-change-audit'), __('Not logged in', 'kovalenko-admin-change-audit')];
+}
+
 function kovalenko_admin_change_audit_render_page(Kovalenko_Admin_Change_Audit_Admin $admin): void
 {
     if (! Kovalenko_Admin_Change_Audit_Access::is_owner()) {
@@ -73,7 +174,7 @@ function kovalenko_admin_change_audit_render_page(Kovalenko_Admin_Change_Audit_A
     echo '<nav class="nav-tab-wrapper wp-clearfix" aria-label="' . esc_attr__('ChangeTrail sections', 'kovalenko-admin-change-audit') . '">';
     $tabs = [
         'log' => __('Activity log', 'kovalenko-admin-change-audit'),
-        'devices' => __('Devices', 'kovalenko-admin-change-audit'),
+        'devices' => __('People & devices', 'kovalenko-admin-change-audit'),
         'settings' => __('Settings', 'kovalenko-admin-change-audit'),
     ];
     foreach ($tabs as $key => $label) {
@@ -110,6 +211,15 @@ function kovalenko_admin_change_audit_render_log(Kovalenko_Admin_Change_Audit_Ad
         )) . '</p></div>';
     }
 
+    $unnamed = Kovalenko_Admin_Change_Audit_Devices::unnamed_count();
+    if ($unnamed > 0) {
+        echo '<div class="notice notice-info kac-unnamed-notice"><p><span class="dashicons dashicons-groups" aria-hidden="true"></span> ' . esc_html(sprintf(
+            /* translators: %s: number of devices */
+            _n('%s device has no name yet. Name it so the log shows who made each change, even when everyone uses the same account.', '%s devices have no name yet. Name them so the log shows who made each change, even when everyone uses the same account.', $unnamed, 'kovalenko-admin-change-audit'),
+            number_format_i18n($unnamed)
+        )) . ' <a href="' . esc_url($admin->page_url('devices')) . '">' . esc_html__('Name devices', 'kovalenko-admin-change-audit') . '</a> ' . esc_html__('or use “Name this device” in the list below.', 'kovalenko-admin-change-audit') . '</p></div>';
+    }
+
     $table->prepare_items();
     $table->views();
 
@@ -128,6 +238,7 @@ function kovalenko_admin_change_audit_render_log(Kovalenko_Admin_Change_Audit_Ad
     $table->search_box(__('Search log', 'kovalenko-admin-change-audit'), 'kac-search');
     $table->display();
     echo '</form>';
+    kovalenko_admin_change_audit_render_name_popover();
 
     echo '<p class="description">' . esc_html(sprintf(
         /* translators: %s: timezone name */
@@ -275,6 +386,35 @@ function kovalenko_admin_change_audit_render_settings(Kovalenko_Admin_Change_Aud
     echo '</td></tr>';
     echo '</tbody></table>';
 
+    // Network.
+    $proxy = Kovalenko_Admin_Change_Audit_Proxy::resolve();
+    // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotValidated -- Shown escaped, for information only.
+    $remote_addr = isset($_SERVER['REMOTE_ADDR']) ? sanitize_text_field(wp_unslash((string) $_SERVER['REMOTE_ADDR'])) : '';
+    echo '<h2>' . esc_html__('Network', 'kovalenko-admin-change-audit') . '</h2>';
+    echo '<table class="form-table" role="presentation"><tbody>';
+    echo '<tr><th scope="row">' . esc_html__('Visitor IP behind a proxy', 'kovalenko-admin-change-audit') . '</th><td><fieldset><legend class="screen-reader-text">' . esc_html__('Visitor IP behind a proxy', 'kovalenko-admin-change-audit') . '</legend>';
+    $modes = [
+        Kovalenko_Admin_Change_Audit_Proxy::MODE_AUTO => [__('Automatic (recommended)', 'kovalenko-admin-change-audit'), __('When a request comes from a Cloudflare server, log the visitor address Cloudflare reports (CF-Connecting-IP). Other requests use the connection address.', 'kovalenko-admin-change-audit')],
+        Kovalenko_Admin_Change_Audit_Proxy::MODE_CUSTOM => [__('Automatic plus my own trusted proxies', 'kovalenko-admin-change-audit'), __('Also trust X-Forwarded-For from the proxies or load balancers listed below.', 'kovalenko-admin-change-audit')],
+        Kovalenko_Admin_Change_Audit_Proxy::MODE_OFF => [__('Off', 'kovalenko-admin-change-audit'), __('Always log the connection address (REMOTE_ADDR), as before version 3.1.', 'kovalenko-admin-change-audit')],
+    ];
+    foreach ($modes as $mode => [$label, $help]) {
+        echo '<label><input type="radio" name="proxy_mode" value="' . esc_attr($mode) . '"' . checked($settings['proxy_mode'], $mode, false) . '> <strong>' . esc_html($label) . '</strong></label>';
+        echo '<p class="description kac-checkbox-help">' . esc_html($help) . '</p>';
+    }
+    echo '</fieldset>';
+    echo '<p><label for="kac-trusted-proxies">' . esc_html__('Trusted proxies', 'kovalenko-admin-change-audit') . '</label><br>';
+    echo '<textarea id="kac-trusted-proxies" name="trusted_proxies" rows="3" cols="40" class="code" placeholder="10.0.0.0/8">' . esc_textarea(implode("\n", $settings['trusted_proxies'])) . '</textarea></p>';
+    echo '<p class="description">' . esc_html__('One IP address or range (CIDR) per line. Forwarding headers are only trusted from these addresses and from Cloudflare, so visitors cannot fake their IP.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '<p class="description kac-ip-check">' . esc_html(sprintf(
+        /* translators: 1: connection address, 2: logged address */
+        __('Your current request: connection from %1$s, logged as %2$s.', 'kovalenko-admin-change-audit'),
+        $remote_addr !== '' ? $remote_addr : '—',
+        kovalenko_admin_change_audit_client_ip() !== '' ? kovalenko_admin_change_audit_client_ip() : '—'
+    )) . ($proxy['proxy'] !== '' && Kovalenko_Admin_Change_Audit_Proxy::is_cloudflare($proxy['proxy']) ? ' ' . esc_html__('(via Cloudflare)', 'kovalenko-admin-change-audit') : '') . '</p>';
+    echo '</td></tr>';
+    echo '</tbody></table>';
+
     // Access.
     echo '<h2>' . esc_html__('Access', 'kovalenko-admin-change-audit') . '</h2>';
     echo '<table class="form-table" role="presentation"><tbody>';
@@ -379,9 +519,11 @@ function kovalenko_admin_change_audit_render_summary(object $item): string
 }
 
 /**
- * Before/after view of the changed fields. Long text uses the core revisions diff.
+ * Before/after view of the changed fields. Short values show as a Field / Before / After table. Long or
+ * multi-line values show as a compact unified diff: entries from 3.1 store only the diff; older entries
+ * still have both texts and are diffed when displayed.
  *
- * @param list<array{label: string, before: string, after: string}> $details
+ * @param list<array{label: string, before: string, after: string, diff?: string}> $details
  */
 function kovalenko_admin_change_audit_render_details(array $details): string
 {
@@ -390,24 +532,19 @@ function kovalenko_admin_change_audit_render_details(array $details): string
     $diffs = '';
 
     foreach ($details as $detail) {
-        $is_long = strlen($detail['before']) > 120 || strlen($detail['after']) > 120 || str_contains($detail['before'] . $detail['after'], "\n");
+        $diff = $detail['diff'] ?? '';
+        if ($diff === '' && Kovalenko_Admin_Change_Audit_Diff::is_long($detail['before'], $detail['after'])) {
+            $diff = Kovalenko_Admin_Change_Audit_Diff::unified($detail['before'], $detail['after']);
+        }
 
-        if ($is_long) {
-            $diff = wp_text_diff($detail['before'], $detail['after'], [
-                'title' => $detail['label'],
-                'title_left' => __('Before', 'kovalenko-admin-change-audit'),
-                'title_right' => __('After', 'kovalenko-admin-change-audit'),
-                'show_split_view' => true,
-            ]);
-            if ($diff !== '') {
-                $diffs .= '<div class="kac-diff">' . $diff . '</div>';
-                continue;
-            }
+        if ($diff !== '') {
+            $diffs .= Kovalenko_Admin_Change_Audit_Diff::render($detail['label'], $diff);
+            continue;
         }
 
         $rows .= '<tr><th scope="row">' . esc_html($detail['label']) . '</th>'
-            . '<td>' . ($detail['before'] !== '' ? esc_html($detail['before']) : $empty) . '</td>'
-            . '<td>' . ($detail['after'] !== '' ? esc_html($detail['after']) : $empty) . '</td></tr>';
+            . '<td class="kac-before">' . ($detail['before'] !== '' ? esc_html($detail['before']) : $empty) . '</td>'
+            . '<td class="kac-after">' . ($detail['after'] !== '' ? esc_html($detail['after']) : $empty) . '</td></tr>';
     }
 
     $output = '';
@@ -432,7 +569,7 @@ function kovalenko_admin_change_audit_render_devices(Kovalenko_Admin_Change_Audi
     }
     // phpcs:enable
 
-    echo '<p>' . esc_html__('Computers and browsers that signed in to this site. Give each one a name (for example "Reception PC") so the log shows who sat where, even when everyone uses the same account and IP address.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '<p>' . esc_html__('Computers and browsers that signed in to this site. Say who uses each one (for example "Olena", "office MacBook") so the log shows who made each change, even when everyone uses the same account and IP address. Give one person several devices by typing the same name.', 'kovalenko-admin-change-audit') . '</p>';
 
     $devices = Kovalenko_Admin_Change_Audit_Devices::all();
     if ($devices === []) {
@@ -451,6 +588,12 @@ function kovalenko_admin_change_audit_render_devices(Kovalenko_Admin_Change_Audi
     echo '<input type="hidden" name="action" value="' . esc_attr($admin->save_devices_action()) . '">';
     wp_nonce_field($admin->save_devices_action());
 
+    echo '<datalist id="kac-persons">';
+    foreach (Kovalenko_Admin_Change_Audit_Devices::persons() as $person) {
+        echo '<option value="' . esc_attr($person) . '"></option>';
+    }
+    echo '</datalist>';
+
     echo '<table class="wp-list-table widefat fixed striped kac-devices"><thead><tr>';
     echo '<th scope="col" class="column-primary">' . esc_html__('Device', 'kovalenko-admin-change-audit') . '</th>';
     echo '<th scope="col">' . esc_html__('Browser', 'kovalenko-admin-change-audit') . '</th>';
@@ -464,12 +607,23 @@ function kovalenko_admin_change_audit_render_devices(Kovalenko_Admin_Change_Audi
         $field_id = 'kac-device-' . $device_id;
 
         echo '<tr><td class="column-primary" data-colname="' . esc_attr__('Device', 'kovalenko-admin-change-audit') . '">';
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The pill is built from escaped parts.
-        echo '<label for="' . esc_attr($field_id) . '">' . kovalenko_admin_change_audit_pill('<strong>' . esc_html((string) $device->label !== '' ? $device->label . ' ' . $code : $code) . '</strong>', kovalenko_admin_change_audit_device_key($device_id)) . '</label>';
+        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The badge is built from escaped parts.
+        echo kovalenko_admin_change_audit_device_badge($device_id, $device, false) . ' <code>' . esc_html($code) . '</code>';
         if ($device_id === $current) {
             echo ' <span class="kac-badge">' . esc_html__('This browser', 'kovalenko-admin-change-audit') . '</span>';
         }
-        echo '<br><input type="text" id="' . esc_attr($field_id) . '" name="labels[' . esc_attr($device_id) . ']" value="' . esc_attr((string) $device->label) . '" class="kac-device-label" maxlength="100" placeholder="' . esc_attr__('Name this device', 'kovalenko-admin-change-audit') . '">';
+        echo '<div class="kac-device-fields">';
+        echo '<label for="' . esc_attr($field_id . '-person') . '">' . esc_html__('Person', 'kovalenko-admin-change-audit') . '</label>';
+        echo '<input type="text" id="' . esc_attr($field_id . '-person') . '" name="persons[' . esc_attr($device_id) . ']" value="' . esc_attr((string) ($device->person ?? '')) . '" class="kac-device-label" maxlength="100" list="kac-persons" placeholder="' . esc_attr__('e.g. Olena', 'kovalenko-admin-change-audit') . '">';
+        echo '<label for="' . esc_attr($field_id) . '">' . esc_html__('Device name', 'kovalenko-admin-change-audit') . '</label>';
+        echo '<input type="text" id="' . esc_attr($field_id) . '" name="labels[' . esc_attr($device_id) . ']" value="' . esc_attr((string) $device->label) . '" class="kac-device-label" maxlength="100" placeholder="' . esc_attr__('e.g. office MacBook', 'kovalenko-admin-change-audit') . '">';
+        echo '<label for="' . esc_attr($field_id . '-color') . '">' . esc_html__('Colour', 'kovalenko-admin-change-audit') . '</label>';
+        echo '<select id="' . esc_attr($field_id . '-color') . '" name="colors[' . esc_attr($device_id) . ']">';
+        echo '<option value="">' . esc_html__('Auto', 'kovalenko-admin-change-audit') . '</option>';
+        foreach (Kovalenko_Admin_Change_Audit_Devices::colors() as $color => $hue) {
+            echo '<option value="' . esc_attr($color) . '" class="kac-option" style="' . esc_attr('--kac-hue:' . $hue) . '"' . selected((string) ($device->color ?? ''), $color, false) . '>' . esc_html(ucfirst($color)) . '</option>';
+        }
+        echo '</select></div>';
 
         $same_as = (string) $device->same_as;
         if ($same_as !== '') {
@@ -521,6 +675,6 @@ function kovalenko_admin_change_audit_render_devices(Kovalenko_Admin_Change_Audi
     }
 
     echo '</tbody></table>';
-    submit_button(__('Save device names', 'kovalenko-admin-change-audit'));
+    submit_button(__('Save names', 'kovalenko-admin-change-audit'));
     echo '</form>';
 }

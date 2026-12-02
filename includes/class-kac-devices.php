@@ -56,6 +56,8 @@ final class Kovalenko_Admin_Change_Audit_Devices
             id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
             device_id varchar(32) NOT NULL,
             label varchar(100) NOT NULL DEFAULT '',
+            person varchar(100) NOT NULL DEFAULT '',
+            color varchar(7) NOT NULL DEFAULT '',
             fingerprint varchar(64) NOT NULL DEFAULT '',
             fingerprint_data text NULL,
             fingerprint_updated datetime NULL,
@@ -68,6 +70,7 @@ final class Kovalenko_Admin_Change_Audit_Devices
             PRIMARY KEY  (id),
             UNIQUE KEY device_id (device_id),
             KEY fingerprint (fingerprint),
+            KEY person (person),
             KEY last_seen (last_seen)
         ) {$charset_collate};";
 
@@ -180,6 +183,8 @@ final class Kovalenko_Admin_Change_Audit_Devices
     {
         $browser = '';
         $patterns = [
+            'WP-CLI' => '/WP[ -]CLI\/?\s*([\d.]+)?/i',
+            'WP-Cron' => '/^WordPress\/(\d+(?:\.\d+)?)/',
             'Edge' => '/Edg(?:e|A|iOS)?\/(\d+)/',
             'Opera' => '/(?:OPR|Opera)\/(\d+)/',
             'Samsung Internet' => '/SamsungBrowser\/(\d+)/',
@@ -188,7 +193,6 @@ final class Kovalenko_Admin_Change_Audit_Devices
             'Firefox' => '/(?:Firefox|FxiOS)\/(\d+)/',
             'Chrome' => '/(?:Chrome|CriOS)\/(\d+)/',
             'Safari' => '/Version\/(\d+(?:\.\d+)?).*Safari\//',
-            'WP-CLI' => '/WP[ -]CLI\/?\s*([\d.]+)?/i',
             'curl' => '/curl\/(\d+)/',
         ];
         foreach ($patterns as $name => $pattern) {
@@ -296,6 +300,9 @@ final class Kovalenko_Admin_Change_Audit_Devices
         return is_array($rows) ? $rows : [];
     }
 
+    /**
+     * Name with the short code, e.g. "Olena – office MacBook (#7B56)", or just "#7B56" when unnamed.
+     */
     public static function label(?object $device, string $device_id = ''): string
     {
         if ($device === null) {
@@ -303,8 +310,159 @@ final class Kovalenko_Admin_Change_Audit_Devices
         }
 
         $code = self::code((string) $device->device_id);
+        $name = self::display_name($device);
 
-        return (string) $device->label !== '' ? sprintf('%s (%s)', $device->label, $code) : $code;
+        return $name !== '' ? sprintf('%s (%s)', $name, $code) : $code;
+    }
+
+    /**
+     * Human name of a device: "Person – device name", "Person", "Device name", or '' when nobody named it.
+     */
+    public static function display_name(?object $device): string
+    {
+        if ($device === null) {
+            return '';
+        }
+
+        $person = trim((string) ($device->person ?? ''));
+        $label = trim((string) $device->label);
+        if ($person !== '' && $label !== '') {
+            return $person . ' – ' . $label;
+        }
+
+        return $person !== '' ? $person : $label;
+    }
+
+    public static function is_named(?object $device): bool
+    {
+        return self::display_name($device) !== '';
+    }
+
+    /** Colour choices for people and devices: name => hue. */
+    public static function colors(): array
+    {
+        return [
+            'red' => 0,
+            'orange' => 28,
+            'yellow' => 48,
+            'green' => 130,
+            'teal' => 175,
+            'blue' => 210,
+            'purple' => 265,
+            'pink' => 320,
+        ];
+    }
+
+    /**
+     * Stable hue: the chosen colour, else one derived from the person (so all of a person's devices match),
+     * else one derived from the device ID.
+     */
+    public static function hue(?object $device, string $device_id): int
+    {
+        $color = $device !== null ? (string) ($device->color ?? '') : '';
+        $colors = self::colors();
+        if ($color !== '' && isset($colors[$color])) {
+            return $colors[$color];
+        }
+        $person = $device !== null ? trim((string) ($device->person ?? '')) : '';
+        if ($person !== '') {
+            return kovalenko_admin_change_audit_hue('person:' . strtolower($person));
+        }
+
+        return kovalenko_admin_change_audit_hue(kovalenko_admin_change_audit_device_key($device_id));
+    }
+
+    /**
+     * Up to two initials for the avatar circle.
+     */
+    public static function initials(?object $device): string
+    {
+        $name = $device !== null ? trim((string) ($device->person ?? '')) : '';
+        if ($name === '' && $device !== null) {
+            $name = trim((string) $device->label);
+        }
+        if ($name === '') {
+            return '?';
+        }
+
+        $words = preg_split('/[\s\-–_.]+/u', $name, -1, PREG_SPLIT_NO_EMPTY) ?: [$name];
+        $initials = '';
+        foreach (array_slice($words, 0, 2) as $word) {
+            $initials .= function_exists('mb_substr') ? mb_substr($word, 0, 1, 'UTF-8') : substr($word, 0, 1);
+        }
+
+        return function_exists('mb_strtoupper') ? mb_strtoupper($initials, 'UTF-8') : strtoupper($initials);
+    }
+
+    /**
+     * Saves who uses a device, its name and colour.
+     */
+    public static function update_identity(string $device_id, string $label, string $person, string $color): bool
+    {
+        global $wpdb;
+
+        if (! isset(self::colors()[$color])) {
+            $color = '';
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Plugin's own table.
+        $updated = $wpdb->update(
+            self::table(),
+            ['label' => substr($label, 0, 100), 'person' => substr($person, 0, 100), 'color' => $color],
+            ['device_id' => $device_id],
+            ['%s', '%s', '%s'],
+            ['%s']
+        );
+        unset(self::$cache[$device_id]);
+
+        return is_int($updated);
+    }
+
+    /**
+     * Names of the people devices are assigned to.
+     *
+     * @return list<string>
+     */
+    public static function persons(): array
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $rows = $wpdb->get_col($wpdb->prepare("SELECT DISTINCT person FROM %i WHERE person <> '' ORDER BY person LIMIT 200", self::table()));
+
+        return array_values(array_map('strval', is_array($rows) ? $rows : []));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function ids_for_person(string $person): array
+    {
+        global $wpdb;
+
+        if ($person === '') {
+            return [];
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $rows = $wpdb->get_col($wpdb->prepare('SELECT device_id FROM %i WHERE person = %s LIMIT 500', self::table(), $person));
+
+        return array_values(array_map('strval', is_array($rows) ? $rows : []));
+    }
+
+    /**
+     * Devices seen in the last 90 days that have neither a person nor a name.
+     */
+    public static function unnamed_count(): int
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        return (int) $wpdb->get_var($wpdb->prepare(
+            "SELECT COUNT(*) FROM %i WHERE label = '' AND person = '' AND last_seen >= %s",
+            self::table(),
+            gmdate('Y-m-d H:i:s', time() - 90 * DAY_IN_SECONDS)
+        ));
     }
 
     /**

@@ -1,4 +1,4 @@
-/* ChangeTrail: confirmation prompts for destructive settings. No other behaviour. */
+/* ChangeTrail: confirmation prompts for destructive settings and the "Name this device" popover. */
 (function () {
     'use strict';
 
@@ -18,4 +18,113 @@
             }
         });
     }
+
+    /* Naming popover. */
+    var config = window.kovalenkoAdminChangeAudit;
+    var popover = document.getElementById('kac-name-popover');
+    if (!config || !popover || !window.fetch) {
+        return;
+    }
+
+    // Positioned against the page, not the list table.
+    document.body.appendChild(popover);
+
+    var popForm = popover.querySelector('form');
+    var person = popover.querySelector('[name="person"]');
+    var label = popover.querySelector('[name="label"]');
+    var error = popover.querySelector('.kac-popover-error');
+    var spinner = popover.querySelector('.spinner');
+    var opener = null;
+
+    function close() {
+        popover.hidden = true;
+        if (opener) {
+            opener.setAttribute('aria-expanded', 'false');
+            opener.focus();
+        }
+        opener = null;
+    }
+
+    function open(button) {
+        opener = button;
+        button.setAttribute('aria-expanded', 'true');
+        person.value = button.getAttribute('data-person') || '';
+        label.value = button.getAttribute('data-label') || '';
+        var color = button.getAttribute('data-color') || '';
+        Array.prototype.forEach.call(popover.querySelectorAll('[name="color"]'), function (radio) {
+            radio.checked = radio.value === color;
+        });
+        popover.querySelector('[data-kac-field="code"]').textContent = button.getAttribute('data-code') || '';
+        error.hidden = true;
+
+        popover.hidden = false;
+        var rect = button.getBoundingClientRect();
+        var width = popover.offsetWidth;
+        var left = Math.max(8, Math.min(window.scrollX + rect.left, window.scrollX + document.documentElement.clientWidth - width - 8));
+        popover.style.left = left + 'px';
+        popover.style.top = (window.scrollY + rect.bottom + 6) + 'px';
+        person.focus();
+    }
+
+    document.addEventListener('click', function (event) {
+        var button = event.target.closest('.kac-name-device');
+        if (button) {
+            event.preventDefault();
+            if (opener === button && !popover.hidden) {
+                close();
+            } else {
+                open(button);
+            }
+            return;
+        }
+        if (!popover.hidden && !popover.contains(event.target)) {
+            close();
+        }
+    });
+
+    popover.querySelector('.kac-popover-cancel').addEventListener('click', close);
+    popover.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            close();
+        }
+    });
+
+    popForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        if (!opener) {
+            return;
+        }
+        var deviceId = opener.getAttribute('data-device');
+        var checked = popover.querySelector('[name="color"]:checked');
+        var body = new window.FormData();
+        body.append('action', config.nameAction);
+        body.append('nonce', config.nameNonce);
+        body.append('device', deviceId);
+        body.append('person', person.value);
+        body.append('label', label.value);
+        body.append('color', checked ? checked.value : '');
+
+        spinner.classList.add('is-active');
+        window.fetch(config.ajaxUrl, { method: 'POST', body: body, credentials: 'same-origin' })
+            .then(function (response) { return response.json(); })
+            .then(function (json) {
+                spinner.classList.remove('is-active');
+                if (!json || !json.success) {
+                    throw new Error('save failed');
+                }
+                // Refresh every badge of this device on the page.
+                Array.prototype.forEach.call(document.querySelectorAll('.kac-who[data-kac-device="' + deviceId + '"]'), function (badge) {
+                    var holder = document.createElement('span');
+                    holder.innerHTML = json.data.html;
+                    badge.parentNode.replaceChild(holder.firstChild, badge);
+                });
+                opener = null;
+                popover.hidden = true;
+            })
+            .catch(function () {
+                spinner.classList.remove('is-active');
+                error.textContent = config.saveError;
+                error.hidden = false;
+            });
+    });
 })();

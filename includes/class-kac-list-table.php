@@ -15,7 +15,7 @@ if (! class_exists('WP_List_Table')) {
  */
 final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
 {
-    /** @var array{group: string, event: string, user_id: int, device: string, object_type: string, object_id: int, start_date: string, end_date: string, search: string, orderby: string, order: string, paged: int, per_page: int} */
+    /** @var array{group: string, event: string, user_id: int, device: string, person: string, object_type: string, object_id: int, start_date: string, end_date: string, search: string, orderby: string, order: string, paged: int, per_page: int} */
     private array $filters;
 
     /** @var array<string, int> */
@@ -45,7 +45,7 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         return [
             'event' => __('Activity', 'kovalenko-admin-change-audit'),
             'user' => __('User', 'kovalenko-admin-change-audit'),
-            'device' => __('Device', 'kovalenko-admin-change-audit'),
+            'device' => __('Person / device', 'kovalenko-admin-change-audit'),
             'ip' => __('IP address', 'kovalenko-admin-change-audit'),
             'date' => __('Date', 'kovalenko-admin-change-audit'),
         ];
@@ -147,6 +147,20 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         }
         echo '</select>';
 
+        $persons = Kovalenko_Admin_Change_Audit_Devices::persons();
+        if ($persons !== [] || $this->filters['person'] !== '') {
+            echo '<label for="kac-filter-person" class="screen-reader-text">' . esc_html__('Filter by person', 'kovalenko-admin-change-audit') . '</label>';
+            echo '<select name="person" id="kac-filter-person">';
+            echo '<option value="">' . esc_html__('All people', 'kovalenko-admin-change-audit') . '</option>';
+            if ($this->filters['person'] !== '' && ! in_array($this->filters['person'], $persons, true)) {
+                $persons[] = $this->filters['person'];
+            }
+            foreach ($persons as $person) {
+                echo '<option value="' . esc_attr($person) . '" class="kac-option" style="' . esc_attr('--kac-hue:' . kovalenko_admin_change_audit_hue('person:' . strtolower($person))) . '"' . selected($this->filters['person'], $person, false) . '>' . esc_html($person) . '</option>';
+            }
+            echo '</select>';
+        }
+
         $devices = Kovalenko_Admin_Change_Audit_Devices::all();
         if ($devices !== [] || $this->filters['device'] !== '') {
             echo '<label for="kac-filter-device" class="screen-reader-text">' . esc_html__('Filter by device', 'kovalenko-admin-change-audit') . '</label>';
@@ -157,8 +171,17 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
                 $device_id = (string) $device->device_id;
                 $listed = $listed || $device_id === $this->filters['device'];
                 $agent = Kovalenko_Admin_Change_Audit_Devices::parse_user_agent((string) $device->last_user_agent);
-                $text = Kovalenko_Admin_Change_Audit_Devices::label($device) . ($agent['browser'] !== '' ? ' – ' . implode(', ', array_filter([$agent['browser'], $agent['os']])) : '');
-                echo '<option value="' . esc_attr($device_id) . '" class="kac-option" style="' . esc_attr(kovalenko_admin_change_audit_hue_style(kovalenko_admin_change_audit_device_key($device_id))) . '"' . selected($this->filters['device'], $device_id, false) . '>' . esc_html($text) . '</option>';
+                $name = Kovalenko_Admin_Change_Audit_Devices::display_name($device);
+                $browser = implode(' · ', array_filter([$agent['browser'], $agent['os']]));
+                $text = $name !== ''
+                    ? $name . ($browser !== '' ? ' (' . $browser . ')' : '')
+                    : trim(sprintf(
+                        /* translators: 1: device code, 2: browser and OS */
+                        __('Unnamed %1$s %2$s', 'kovalenko-admin-change-audit'),
+                        Kovalenko_Admin_Change_Audit_Devices::code($device_id),
+                        $browser !== '' ? '(' . $browser . ')' : ''
+                    ));
+                echo '<option value="' . esc_attr($device_id) . '" class="kac-option" style="' . esc_attr('--kac-hue:' . Kovalenko_Admin_Change_Audit_Devices::hue($device, $device_id)) . '"' . selected($this->filters['device'], $device_id, false) . '>' . esc_html($text) . '</option>';
             }
             if (! $listed && $this->filters['device'] !== '') {
                 echo '<option value="' . esc_attr($this->filters['device']) . '" selected>' . esc_html(Kovalenko_Admin_Change_Audit_Devices::code($this->filters['device'])) . '</option>';
@@ -204,6 +227,7 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
             || $this->filters['event'] !== ''
             || $this->filters['user_id'] >= 0
             || $this->filters['device'] !== ''
+            || $this->filters['person'] !== ''
             || $this->filters['object_type'] !== ''
             || $this->filters['start_date'] !== ''
             || $this->filters['end_date'] !== ''
@@ -284,11 +308,10 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         $filter_url = add_query_arg('user', $user_id, kovalenko_admin_change_audit()->admin()->page_url());
 
         if ($user_id === 0) {
-            $label = (string) $item->event === 'user_login_failed'
-                ? __('Unknown visitor', 'kovalenko-admin-change-audit')
-                : __('System', 'kovalenko-admin-change-audit');
+            [$label, $note] = kovalenko_admin_change_audit_anonymous_actor($item);
 
-            return '<span class="kac-user">' . get_avatar(0, 32, 'mystery', '', ['force_default' => true]) . '<a href="' . esc_url($filter_url) . '">' . esc_html($label) . '</a></span>';
+            return '<span class="kac-user">' . get_avatar(0, 32, 'mystery', '', ['force_default' => true]) . '<a href="' . esc_url($filter_url) . '">' . esc_html($label) . '</a>'
+                . ($note !== '' ? '<br><span class="kac-tag">' . esc_html($note) . '</span>' : '') . '</span>';
         }
 
         $user = get_userdata($user_id);
@@ -324,17 +347,15 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         $device = $this->devices[$device_id] ?? null;
         $output = '';
         if ($device_id !== '') {
-            $name = $device !== null && (string) $device->label !== '' ? (string) $device->label : Kovalenko_Admin_Change_Audit_Devices::code($device_id);
-            $url = add_query_arg('device', $device_id, kovalenko_admin_change_audit()->admin()->page_url());
-            $output .= kovalenko_admin_change_audit_pill('<a href="' . esc_url($url) . '" class="kac-device-name">' . esc_html($name) . '</a>', kovalenko_admin_change_audit_device_key($device_id));
-            if ($device !== null && (string) $device->label !== '') {
-                $output .= ' <code>' . esc_html(Kovalenko_Admin_Change_Audit_Devices::code($device_id)) . '</code>';
-            }
+            $output .= kovalenko_admin_change_audit_device_badge($device_id, $device);
         }
 
+        // Parsed browser only; the raw user agent is in the technical details.
         $browser = Kovalenko_Admin_Change_Audit_Devices::describe_user_agent($agent);
-        if ($browser !== '') {
-            $output .= ($output !== '' ? '<br>' : '') . '<span class="description">' . esc_html($browser) . '</span>';
+        if ($browser !== '' && $device_id !== '') {
+            $output .= '<br><span class="description">' . esc_html($browser) . '</span>';
+        } elseif ($browser !== '') {
+            $output .= '<span class="description">' . esc_html($browser) . '</span>';
         }
 
         if ($device !== null && (string) $device->same_as !== '') {
@@ -361,6 +382,11 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         $device = $this->devices[$device_id] ?? null;
 
         $rows = [];
+        $proxy_ip = (string) ($item->proxy_ip ?? '');
+        if ($proxy_ip !== '') {
+            $rows[__('Proxy', 'kovalenko-admin-change-audit')] = '<code>' . esc_html($proxy_ip) . '</code>'
+                . (Kovalenko_Admin_Change_Audit_Proxy::is_cloudflare($proxy_ip) ? ' ' . esc_html__('(Cloudflare)', 'kovalenko-admin-change-audit') : '');
+        }
         if ((string) ($item->session_hash ?? '') !== '') {
             $rows[__('Session', 'kovalenko-admin-change-audit')] = kovalenko_admin_change_audit_pill(esc_html((string) $item->session_hash), 'session:' . (string) $item->session_hash, 'kac-pill-code');
         }
@@ -378,7 +404,7 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
             return '';
         }
 
-        $output = '<details class="kac-details kac-device-details"><summary>' . esc_html__('Device and session', 'kovalenko-admin-change-audit') . '</summary><table class="widefat striped kac-changes"><tbody>';
+        $output = '<details class="kac-details kac-device-details kac-tech"><summary>' . esc_html__('Technical details', 'kovalenko-admin-change-audit') . '</summary><table class="widefat striped kac-changes"><tbody>';
         foreach ($rows as $label => $value) {
             // Values are escaped (or built from escaped parts) above.
             $output .= '<tr><th scope="row">' . esc_html($label) . '</th><td>' . $value . '</td></tr>';
@@ -397,7 +423,17 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
             return '<span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__('Unknown', 'kovalenko-admin-change-audit') . '</span>';
         }
 
-        return '<a href="' . esc_url(add_query_arg('s', $ip, kovalenko_admin_change_audit()->admin()->page_url())) . '"><code>' . esc_html($ip) . '</code></a>';
+        $output = '<a href="' . esc_url(add_query_arg('s', $ip, kovalenko_admin_change_audit()->admin()->page_url())) . '"><code>' . esc_html($ip) . '</code></a>';
+
+        $proxy_ip = (string) ($item->proxy_ip ?? '');
+        if ($proxy_ip !== '') {
+            $output .= '<br><span class="description">' . esc_html(Kovalenko_Admin_Change_Audit_Proxy::is_cloudflare($proxy_ip) ? __('via Cloudflare', 'kovalenko-admin-change-audit') : __('via proxy', 'kovalenko-admin-change-audit')) . '</span>';
+        } elseif (Kovalenko_Admin_Change_Audit_Proxy::is_cloudflare($ip)) {
+            // Rows written before 3.1 (or with the proxy setting off) stored Cloudflare's address.
+            $output .= '<br><span class="description">' . esc_html__('Cloudflare server, not the visitor', 'kovalenko-admin-change-audit') . '</span>';
+        }
+
+        return $output;
     }
 
     /**

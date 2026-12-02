@@ -4,7 +4,7 @@ Tags: activity log, audit log, security, user activity, changelog
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 3.0.0
+Stable tag: 3.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,7 +24,9 @@ The log lives under **Tools > ChangeTrail** and looks like the rest of WordPress
 * Custom field, featured image, category and tag changes
 * Plugins and themes installed, updated (with versions), activated, deactivated and deleted
 * WordPress core updates
-* Which device did it: every entry shows the computer and browser (for example "Reception PC · Chrome 131 · Windows 10/11"), so you can tell people apart even when they share one account and one office IP address
+* Who did it, even on a shared account: name each computer once ("Olena – office MacBook") right from the log, and every entry shows that person with a coloured avatar instead of a device code. Filter the log by person or device.
+* What exactly changed: long text, HTML and CSS changes are shown as a compact, GitHub-style diff with line numbers and highlighted words, not as two full copies
+* The real visitor IP behind Cloudflare (and other trusted proxies you list), with the proxy address kept as technical detail
 * Key site settings: site title, site and WordPress address, admin email, membership, default role, language, timezone, permalinks, search engine visibility and homepage settings
 
 **Built for privacy and control**
@@ -33,7 +35,7 @@ The log lives under **Tools > ChangeTrail** and looks like the rest of WordPress
 * Optional extra password, with a lock after 5 wrong tries and an unlock that ends when you log out.
 * Choose how long entries are kept, from 7 days to forever. Old entries are removed automatically.
 * Turn activity types on or off, and ignore noisy post types and custom fields.
-* Values are shortened to 2 KB, and fields that look like passwords or keys are hidden.
+* Short values are kept up to 2 KB; long values are stored only as a small diff of what changed. Fields that look like passwords or keys are hidden.
 * Export to CSV, or delete the whole log.
 * Works with the WordPress personal data export and erase tools, and adds suggested text to the privacy policy guide.
 * No account, no external service, no third-party tracking. Everything stays in your own database.
@@ -70,7 +72,15 @@ Each browser that opens the login page or the dashboard gets a random device coo
 
 By default a small script in wp-admin also reads, once per login session, a few device details: screen size and pixel ratio, colour depth, device timezone, language, CPU cores, memory, graphics card (WebGL renderer), touch support and platform. These are stored with a hash in the device list, so a computer is recognized as "probably the same as" a known one even after its cookies are cleared. You can turn this off under Settings > What to log > Device fingerprint.
 
-The first time a user is seen on a device, a "New device" entry is logged. Under the **Devices** tab you can name devices (for example "Reception PC") or forget them, and the log can be filtered by device.
+The first time a user is seen on a device, a "New device" entry is logged. Click **Name this device** next to any entry (or use the **People & devices** tab) to say who uses it, for example person "Olena" and device "office MacBook", and pick a colour. One person can have several devices. The log can be filtered by person or by device, and the names are used in the CSV export.
+
+= Why did the IP address show a Cloudflare server? =
+
+Behind Cloudflare, the connection to your server comes from a Cloudflare address, not from the visitor. Since 3.1, when a request really comes from one of Cloudflare's published IP ranges (bundled in the plugin, nothing is downloaded), ChangeTrail logs the visitor address from the `CF-Connecting-IP` header and keeps the Cloudflare address as technical detail. Requests from anywhere else keep using the connection address, so the header cannot be faked. For your own load balancer or proxy, choose "Automatic plus my own trusted proxies" under Settings > Network and list its addresses; `X-Forwarded-For` is then read only from those. Entries written before 3.1 keep the address they had and are marked "Cloudflare server, not the visitor".
+
+= How are long changes stored? =
+
+Values longer than 256 characters or with several lines (post content, custom CSS, JSON settings) are not stored in full. ChangeTrail compares the old and new value when the change happens and stores only the changed lines with three lines of context, capped at about 12 KB per field. Very long single lines, such as minified CSS or HTML, are split at `;`, `{`, `}`, `,` and tags first, so a one-line stylesheet still shows the one rule that changed. Older entries that still hold the full before and after text are shown as a diff too.
 
 = Is the device data personal data? =
 
@@ -90,11 +100,25 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 == Screenshots ==
 
-1. The activity log with views, filters, search, device column and before/after details.
-2. The Devices tab: name or forget the computers that use the site.
+1. The activity log with views, filters, search, person/device column and before/after details.
+2. The People & devices tab: say who uses each computer, pick a colour, or forget a device.
 3. Settings: retention, timezone, what to log, owner and extra password.
 
 == Changelog ==
+
+= 3.1.0 =
+
+* New: name devices right from the log. A "Name this device" button opens a small form for the person, the device name and a colour; the name then replaces the device code everywhere (log, filters, CSV export, "probably the same as" notes).
+* New: people. Assign several devices to one person; the log gets a person filter and a coloured initials avatar per person.
+* New: a notice on the log lists how many recently used devices still have no name.
+* New: compact diffs. Long or multi-line values are stored as a unified diff of the changed lines (3 lines of context, line numbers, at most about 12 KB) instead of two full copies, and shown GitHub-style with red removals, green additions, highlighted words and a "+N −M" summary. Minified CSS/HTML is split at ; { } , and tags. Older entries with full before/after text are diffed when displayed.
+* New: post content changes are compared as raw HTML, so edits inside <style> blocks and markup are visible.
+* New: the real visitor IP behind Cloudflare. CF-Connecting-IP is used only when the request comes from Cloudflare's published ranges; X-Forwarded-For only from proxies you list under Settings > Network. The proxy address is stored as technical detail and included in the CSV and personal data exports.
+* New: entries without a logged-in user are labelled "Customer (guest)", "System" with a WP-CLI or WP-Cron tag, or "Unknown visitor" for failed logins.
+* Changed: each row is simpler. The session, device ID, fingerprint, proxy and raw user agent are behind one "Technical details" toggle; the row shows only the browser and operating system.
+* Changed: the Devices tab is now People & devices.
+* Changed: long JSON values are pretty-printed before diffing.
+* Database: new columns `proxy_ip` (log) and `person`, `color` (devices), and an index on the session hash. Existing data is kept.
 
 = 3.0.0 =
 
@@ -162,6 +186,10 @@ By default the log table, the device list and the settings are removed. Turn on 
 * Preserve Edmonton-based timestamps and filtering behavior.
 
 == Upgrade Notice ==
+
+= 3.1.0 =
+
+Name devices and people right from the log, see compact diffs of long changes, and log the real visitor IP behind Cloudflare. Existing entries are kept.
 
 = 3.0.0 =
 

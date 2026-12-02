@@ -11,8 +11,8 @@ if (! defined('ABSPATH')) {
  */
 final class Kovalenko_Admin_Change_Audit_Plugin
 {
-    public const VERSION = '3.0.0';
-    public const SCHEMA_VERSION = '3.0.0.2';
+    public const VERSION = '3.1.0';
+    public const SCHEMA_VERSION = '3.1.0';
     public const OPTION_SCHEMA_VERSION = 'kovalenko_admin_change_audit_schema_version';
     public const CRON_MAINTENANCE = 'kovalenko_admin_change_audit_nightly_maintenance';
     public const CRON_BACKFILL = 'kovalenko_admin_change_audit_backfill';

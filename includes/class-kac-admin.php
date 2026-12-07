@@ -49,7 +49,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
         add_action('wp_ajax_' . self::AJAX_NAME_DEVICE, [$this, 'handle_ajax_name_device']);
         add_filter('set-screen-option', [$this, 'save_screen_option'], 10, 3);
         add_filter('set_screen_option_' . self::PER_PAGE_OPTION, [$this, 'save_screen_option'], 10, 3);
-        add_filter('plugin_action_links_' . plugin_basename($this->plugin_file), [$this, 'plugin_action_links']);
+        add_filter('plugin_row_meta', [$this, 'plugin_row_meta'], 10, 2);
     }
 
     public function page_url(string $tab = ''): string
@@ -204,19 +204,37 @@ final class Kovalenko_Admin_Change_Audit_Admin
     }
 
     /**
-     * @param array<string, string> $links
+     * "View logs" next to "View details" on the Plugins screen, so the log can be opened even when the
+     * toolbar link is turned off. Only the owner gets the link; other administrators see who can open it.
+     * This adds no access: the page itself still checks the owner (and the extra password, if set).
      *
-     * @return array<string, string>
+     * @param array<int|string, string> $meta
+     * @param string                    $plugin_file
+     *
+     * @return array<int|string, string>
      */
-    public function plugin_action_links(array $links): array
+    public function plugin_row_meta($meta, $plugin_file): array
     {
-        if (! Kovalenko_Admin_Change_Audit_Access::is_owner()) {
-            return $links;
+        $meta = is_array($meta) ? $meta : [];
+        if ($plugin_file !== plugin_basename($this->plugin_file) || ! current_user_can(Kovalenko_Admin_Change_Audit_Access::CAPABILITY)) {
+            return $meta;
         }
 
-        return array_merge([
-            'settings' => '<a href="' . esc_url($this->page_url('settings')) . '">' . esc_html__('Settings', 'kovalenko-admin-change-audit') . '</a>',
-        ], $links);
+        if (Kovalenko_Admin_Change_Audit_Access::is_owner()) {
+            $meta['kac_view_logs'] = '<a href="' . esc_url($this->page_url()) . '">' . esc_html__('View logs', 'kovalenko-admin-change-audit') . '</a>';
+
+            return $meta;
+        }
+
+        $owner = get_userdata(Kovalenko_Admin_Change_Audit_Access::owner_id());
+        $meta['kac_view_logs'] = '<span class="description">' . esc_html(
+            $owner instanceof WP_User
+                /* translators: %s: display name and username of the account that can open the log */
+                ? sprintf(__('Logs can only be viewed by %s', 'kovalenko-admin-change-audit'), $owner->display_name . ' (' . $owner->user_login . ')')
+                : __('Logs can only be viewed by the ChangeTrail owner', 'kovalenko-admin-change-audit')
+        ) . '</span>';
+
+        return $meta;
     }
 
     public function render_global_notices(): void

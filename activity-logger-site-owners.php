@@ -3,7 +3,7 @@
  * Plugin Name: ChangeTrail – Activity & Audit Log
  * Plugin URI: https://github.com/KovalenkoDmytro/ChangeTrail-Activity-Audit-Log
  * Description: See who changed what and when: logins, failed logins, content, users, plugins, themes and key settings, in an owner-only log under Tools > ChangeTrail.
- * Version: 3.1.0
+ * Version: 3.1.1
  * Author: Dmytro Kovalenko
  * Author URI: https://dmytro-kovalenko.ca
  * License: GPL v2 or later

@@ -4,7 +4,7 @@ Tags: activity log, audit log, security, user activity, changelog
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 3.1.0
+Stable tag: 3.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -50,7 +50,7 @@ The log lives under **Tools > ChangeTrail** and looks like the rest of WordPress
 
 = Who can see the log? =
 
-Only the owner: the administrator who activated the plugin, or whoever the owner handed it over to under Settings > Access. Other administrators do not see the menu item.
+Only the owner: the administrator who activated the plugin, or whoever the owner handed it over to under Settings > Access. Other administrators do not see the menu item; on the Plugins screen they see which account can open the log. The owner gets a "View logs" link there, next to "View details".
 
 Keep in mind that any administrator can still deactivate or delete plugins. ChangeTrail logs it when it is deactivated, but it cannot stop another administrator who has full control of the site.
 
@@ -60,7 +60,7 @@ Yes, under Settings > Access. You can also define `KOVALENKO_ADMIN_CHANGE_AUDIT_
 
 = I lost access to the log. How do I get it back? =
 
-If the owner account is deleted or loses administrator rights, the next administrator who opens the dashboard becomes the owner. With WP-CLI you can reset it with `wp option delete kovalenko_admin_change_audit_owner_user_id`, or remove the extra password with `wp option delete kovalenko_admin_change_audit_access_password_hash`.
+If the owner account is deleted or loses administrator rights, the next administrator who opens the dashboard becomes the owner. The current owner can hand the log over to you under Settings > Access. With WP-CLI you can make a user the owner with `wp option update kovalenko_admin_change_audit_owner_user_id $(wp user get USERNAME --field=ID)`, reset it with `wp option delete kovalenko_admin_change_audit_owner_user_id`, or remove the extra password with `wp option delete kovalenko_admin_change_audit_access_password_hash`.
 
 = Which timezone is used? =
 
@@ -105,6 +105,11 @@ By default the log table, the device list and the settings are removed. Turn on 
 3. Settings: retention, timezone, what to log, owner and extra password.
 
 == Changelog ==
+
+= 3.1.1 =
+
+* New: a "View logs" link next to "View details" on the Plugins screen opens the log directly, also when the toolbar link is turned off. It is shown only to the ChangeTrail owner; other administrators see which account can open the log.
+* Changed: the "Settings" link under the plugin name was replaced by the "View logs" link.
 
 = 3.1.0 =
 
@@ -189,6 +194,10 @@ By default the log table, the device list and the settings are removed. Turn on 
 * Preserve Edmonton-based timestamps and filtering behavior.
 
 == Upgrade Notice ==
+
+= 3.1.1 =
+
+Adds a "View logs" link on the Plugins screen. No database changes.
 
 = 3.1.0 =
 

@@ -110,6 +110,8 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 * New: a "View logs" link next to "View details" on the Plugins screen opens the log directly, also when the toolbar link is turned off. It is shown only to the ChangeTrail owner; other administrators see which account can open the log.
 * Changed: the "Settings" link under the plugin name was replaced by the "View logs" link.
+* Fixed: on large logs (hundreds of thousands of entries) the log screen, and especially "Full history" and the Sessions view, could take 10–20 seconds and tie up the server. The Sessions view now finds sessions page by page through an index and links pages with "Newest" / "Older sessions" instead of page numbers, so it never groups or counts the whole log; the activity type counts are cached and only new entries are counted; "Used a new device is shown once" no longer runs a subquery for every entry.
+* Database: three indexes are replaced by wider ones – (object type, object ID, date), (session, date) and (user, username) – in a single one-time update. Entries are not changed.
 
 = 3.1.0 =
 
@@ -197,7 +199,7 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 = 3.1.1 =
 
-Adds a "View logs" link on the Plugins screen. No database changes.
+Adds a "View logs" link on the Plugins screen and makes the log, "Full history" and the Sessions view fast on large logs. Updates three database indexes once; entries are kept.
 
 = 3.1.0 =
 

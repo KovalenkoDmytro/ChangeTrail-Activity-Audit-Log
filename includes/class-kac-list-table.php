@@ -33,6 +33,11 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
     /** @var list<array{key: string, started: string, ended: string, items: list<object>}> */
     private array $groups = [];
 
+    /** Session view: ID of the entry the next page starts at (0 = no more), and whether this is the first page. */
+    private int $next_from = 0;
+
+    private bool $first_page = true;
+
     public function __construct()
     {
         parent::__construct([
@@ -107,6 +112,9 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         if ($this->view === 'sessions') {
             $result = kovalenko_admin_change_audit_query_sessions($this->filters);
             $this->groups = $result['groups'];
+            $this->next_from = $result['next'];
+            $this->first_page = $result['first'];
+            $result['total'] = count($result['groups']);
             $this->items = [];
             foreach ($this->groups as $index => $group) {
                 $this->groups[$index]['items'] = kovalenko_admin_change_audit_collapse_logins($group['items']);
@@ -123,7 +131,7 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
         $this->set_pagination_args([
             'total_items' => $result['total'],
             'per_page' => $this->filters['per_page'],
-            'total_pages' => (int) ceil($result['total'] / max(1, $this->filters['per_page'])),
+            'total_pages' => $this->view === 'sessions' ? 1 : (int) ceil($result['total'] / max(1, $this->filters['per_page'])),
         ]);
 
         $this->_column_headers = [$this->get_columns(), get_hidden_columns($this->screen), $this->get_sortable_columns(), 'event'];
@@ -277,7 +285,7 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
     {
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only used to rebuild the current URL, escaped below.
         $current = isset($_SERVER['REQUEST_URI']) ? esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'])) : kovalenko_admin_change_audit()->admin()->page_url();
-        $current = remove_query_arg(['paged', 'view', '_wp_http_referer', '_wpnonce', 'filter_action'], $current);
+        $current = remove_query_arg(['paged', 'from', 'view', '_wp_http_referer', '_wpnonce', 'filter_action'], $current);
 
         $views = [
             'list' => ['dashicons-list-view', __('List', 'kovalenko-admin-change-audit')],
@@ -297,7 +305,8 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
     }
 
     /**
-     * In the session view the count is of sessions, not entries.
+     * The session view pages with "Newest" / "Older sessions" links (a cursor), so large logs never need
+     * a count of all sessions.
      *
      * @param string $which
      */
@@ -309,14 +318,29 @@ final class Kovalenko_Admin_Change_Audit_List_Table extends WP_List_Table
             return;
         }
 
-        ob_start();
-        parent::pagination($which);
-        $html = (string) ob_get_clean();
-        $total = (int) $this->get_pagination_arg('total_items');
-        /* translators: %s: number of sessions */
-        $label = sprintf(_n('%s session', '%s sessions', $total, 'kovalenko-admin-change-audit'), number_format_i18n($total));
-        // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core pagination markup; only the escaped count label is replaced.
-        echo preg_replace('#<span class="displaying-num">[^<]*</span>#', '<span class="displaying-num">' . esc_html($label) . '</span>', $html, 1);
+        if ($this->first_page && $this->next_from === 0) {
+            return;
+        }
+
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Only used to rebuild the current URL, escaped below.
+        $current = isset($_SERVER['REQUEST_URI']) ? esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'])) : kovalenko_admin_change_audit()->admin()->page_url();
+        $current = remove_query_arg(['paged', 'from', '_wp_http_referer', '_wpnonce', 'filter_action'], $current);
+        $oldest_first = ($this->filters['order'] ?? 'desc') === 'asc';
+
+        echo '<div class="tablenav-pages"><span class="pagination-links">';
+        if ($this->first_page) {
+            echo '<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&laquo;</span> ';
+        } else {
+            echo '<a class="first-page button" href="' . esc_url($current) . '"><span aria-hidden="true">&laquo;</span> '
+                . esc_html($oldest_first ? __('Oldest', 'kovalenko-admin-change-audit') : __('Newest', 'kovalenko-admin-change-audit')) . '</a> ';
+        }
+        if ($this->next_from > 0) {
+            echo '<a class="next-page button" href="' . esc_url(add_query_arg('from', $this->next_from, $current)) . '">'
+                . esc_html($oldest_first ? __('Newer sessions', 'kovalenko-admin-change-audit') : __('Older sessions', 'kovalenko-admin-change-audit')) . ' <span aria-hidden="true">&rsaquo;</span></a>';
+        } else {
+            echo '<span class="tablenav-pages-navspan button disabled" aria-hidden="true">&rsaquo;</span>';
+        }
+        echo '</span></div>';
     }
 
     /**

@@ -36,6 +36,7 @@ function kovalenko_admin_change_audit_uninstall_site(): void
     ) {
         delete_option($option);
     }
+    delete_transient('kovalenko_admin_change_audit_event_counts');
 
     wp_clear_scheduled_hook('kovalenko_admin_change_audit_nightly_maintenance');
     wp_clear_scheduled_hook('kovalenko_admin_change_audit_backfill');

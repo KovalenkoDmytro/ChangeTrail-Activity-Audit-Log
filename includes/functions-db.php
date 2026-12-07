@@ -47,18 +47,73 @@ function kovalenko_admin_change_audit_install(): void
         user_agent varchar(255) NOT NULL DEFAULT '',
         created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY  (id),
-        KEY user_id (user_id),
+        KEY user_login (user_id,user_login),
         KEY created_at (created_at),
         KEY event (event),
-        KEY object (object_type,object_id),
+        KEY object_date (object_type,object_id,created_at),
         KEY device_id (device_id),
-        KEY session_hash (session_hash)
+        KEY session_date (session_hash,created_at)
     ) {$charset_collate};";
+
+    kovalenko_admin_change_audit_migrate_indexes();
 
     require_once ABSPATH . 'wp-admin/includes/upgrade.php';
     dbDelta($sql);
 
     Kovalenko_Admin_Change_Audit_Devices::install_table();
+}
+
+/**
+ * 3.1.1 index changes on an existing log table, in one ALTER TABLE so a large table is rebuilt once:
+ * user_id -> (user_id, user_login), object -> (object_type, object_id, created_at) and
+ * session_hash -> (session_hash, created_at). Each old index is a prefix of its replacement, so nothing
+ * is lost; rows are not touched. dbDelta() only adds indexes, it never replaces them, hence this step.
+ */
+function kovalenko_admin_change_audit_migrate_indexes(): void
+{
+    global $wpdb;
+
+    $table = kovalenko_admin_change_audit_table();
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table))) !== $table) {
+        return;
+    }
+
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+    $rows = $wpdb->get_results($wpdb->prepare('SHOW INDEX FROM %i', $table));
+    $existing = [];
+    foreach (is_array($rows) ? $rows : [] as $row) {
+        $existing[(string) $row->Key_name] = true;
+    }
+
+    $changes = [];
+    $replacements = [
+        'user_login' => ['user_id', 'ADD INDEX user_login (user_id, user_login)'],
+        'object_date' => ['object', 'ADD INDEX object_date (object_type, object_id, created_at)'],
+        'session_date' => ['session_hash', 'ADD INDEX session_date (session_hash, created_at)'],
+    ];
+    foreach ($replacements as $new => [$old, $add]) {
+        if (! isset($existing[$new])) {
+            $changes[] = $add;
+        }
+        if (isset($existing[$old])) {
+            $changes[] = 'DROP INDEX ' . $old;
+        }
+    }
+    if ($changes === []) {
+        return;
+    }
+
+    // Building indexes on a big log can take a while; let it finish even if the browser gives up.
+    if (function_exists('set_time_limit')) {
+        set_time_limit(0); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- One-time index rebuild during the upgrade.
+    }
+    ignore_user_abort(true);
+
+    $changes_sql = implode(', ', $changes);
+    // $changes_sql is built only from the fixed strings above.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter
+    $wpdb->query($wpdb->prepare("ALTER TABLE %i {$changes_sql}", $table));
 }
 
 /**
@@ -305,6 +360,7 @@ function kovalenko_admin_change_audit_normalize_filters(array $source): array
         'orderby' => in_array($orderby, ['date', 'user'], true) ? $orderby : 'date',
         'order' => $order === 'asc' ? 'asc' : 'desc',
         'paged' => max(1, absint($source['paged'] ?? 1)),
+        'from' => absint($source['from'] ?? 0),
         'per_page' => max(1, min(500, absint($source['per_page'] ?? 20))),
     ];
 }
@@ -407,19 +463,44 @@ function kovalenko_admin_change_audit_query_logs(array $filters, bool $with_tota
  */
 function kovalenko_admin_change_audit_list_where_sql(array $filters): string
 {
-    global $wpdb;
-
     $clauses = [kovalenko_admin_change_audit_where_sql($filters)];
     if (! empty($filters['hide_device_events'])) {
         $clauses[] = "kac_log.event NOT IN ('device_new', 'device_matched')";
     } else {
-        $clauses[] = $wpdb->prepare(
-            "NOT (kac_log.event = 'device_new' AND kac_log.device_id <> '' AND EXISTS (SELECT 1 FROM %i AS kac_first WHERE kac_first.event = 'device_new' AND kac_first.device_id = kac_log.device_id AND kac_first.id < kac_log.id))",
-            kovalenko_admin_change_audit_table()
-        );
+        $repeats = kovalenko_admin_change_audit_repeat_device_notes();
+        if ($repeats !== []) {
+            $clauses[] = 'kac_log.id NOT IN (' . implode(',', array_map('intval', $repeats)) . ')';
+        }
     }
 
     return implode(' AND ', $clauses);
+}
+
+/**
+ * IDs of "Used a new device" entries that are not the first one for their device. There are only a few
+ * (one note per device cookie), so they are looked up once per request instead of with a correlated
+ * subquery on every row.
+ *
+ * @return list<int>
+ */
+function kovalenko_admin_change_audit_repeat_device_notes(): array
+{
+    global $wpdb;
+    static $ids = null;
+
+    if ($ids === null) {
+        $table = kovalenko_admin_change_audit_table();
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        $ids = array_map('intval', (array) $wpdb->get_col($wpdb->prepare(
+            "SELECT kac_note.id FROM %i AS kac_note WHERE kac_note.event = 'device_new' AND kac_note.device_id <> ''
+            AND kac_note.id NOT IN (SELECT first_id FROM (SELECT MIN(kac_first.id) AS first_id FROM %i AS kac_first WHERE kac_first.event = 'device_new' AND kac_first.device_id <> '' GROUP BY kac_first.device_id) AS kac_firsts)
+            LIMIT 5000",
+            $table,
+            $table
+        )));
+    }
+
+    return $ids;
 }
 
 /**
@@ -455,12 +536,17 @@ function kovalenko_admin_change_audit_query_list(array $filters): array
 }
 
 /**
- * Log entries grouped by login session, paginated by session. Entries without a session (WP-CLI, cron,
+ * Log entries grouped by login session, newest session first. Entries without a session (WP-CLI, cron,
  * visitors) form a group of their own. Filters and search apply to the entries inside the groups.
+ *
+ * Sessions are found by walking the log in date order through an index, in small batches, until a page of
+ * sessions is complete; a session's place is its newest matching entry. Pages are linked with a cursor
+ * ($filters['from'], the ID of the entry the page starts at) instead of page numbers, so no query has to
+ * group or count the whole log, however large it is.
  *
  * @param array<string, mixed> $filters
  *
- * @return array{groups: list<array{key: string, started: string, ended: string, items: list<object>}>, total: int}
+ * @return array{groups: list<array{key: string, started: string, ended: string, items: list<object>}>, next: int, first: bool}
  */
 function kovalenko_admin_change_audit_query_sessions(array $filters): array
 {
@@ -468,68 +554,170 @@ function kovalenko_admin_change_audit_query_sessions(array $filters): array
 
     $table = kovalenko_admin_change_audit_table();
     $where = kovalenko_admin_change_audit_list_where_sql($filters);
-    $direction = ($filters['order'] ?? 'desc') === 'asc' ? 'ASC' : 'DESC';
-    $per_page = (int) ($filters['per_page'] ?? 20);
-    $offset = (max(1, (int) ($filters['paged'] ?? 1)) - 1) * $per_page;
-    $solo = "CASE WHEN kac_log.session_hash = '' THEN kac_log.id ELSE 0 END";
+    $asc = ($filters['order'] ?? 'desc') === 'asc';
+    $direction = $asc ? 'ASC' : 'DESC';
+    $per_page = max(1, (int) ($filters['per_page'] ?? 20));
+    $batch_size = 500;
+    $max_scanned = 20000;
 
-    // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $where is built from prepare() fragments; $solo and $direction are fixed SQL.
-    $groups = $wpdb->get_results($wpdb->prepare(
-        "SELECT kac_log.session_hash AS session_hash, {$solo} AS solo_id, MIN(kac_log.created_at) AS started, MAX(kac_log.created_at) AS ended, MAX(kac_log.id) AS last_id
-        FROM %i AS kac_log WHERE {$where}
-        GROUP BY kac_log.session_hash, {$solo}
-        ORDER BY ended {$direction}, last_id {$direction} LIMIT %d OFFSET %d",
-        $table,
-        $per_page,
-        $offset
-    ));
-    $total = (int) $wpdb->get_var($wpdb->prepare(
-        "SELECT COUNT(*) FROM (SELECT 1 AS one FROM %i AS kac_log WHERE {$where} GROUP BY kac_log.session_hash, {$solo}) AS kac_groups",
-        $table
-    ));
+    // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- $where is built from prepare() fragments; the other interpolated parts are fixed SQL or generated placeholders.
 
-    $sessions = [];
-    $solos = [];
-    $result = [];
-    foreach (is_array($groups) ? $groups : [] as $group) {
-        $key = (string) $group->session_hash !== '' ? 's:' . (string) $group->session_hash : 'e:' . (int) $group->solo_id;
-        $result[$key] = ['key' => $key, 'started' => (string) $group->started, 'ended' => (string) $group->ended, 'items' => []];
-        if ((string) $group->session_hash !== '') {
-            $sessions[] = (string) $group->session_hash;
-        } else {
-            $solos[] = (int) $group->solo_id;
+    // The page starts at this entry (inclusive).
+    $cursor = null;
+    $from = (int) ($filters['from'] ?? 0);
+    if ($from > 0) {
+        $row = $wpdb->get_row($wpdb->prepare('SELECT id, created_at FROM %i WHERE id = %d', $table, $from));
+        if ($row !== null) {
+            $cursor = [(string) $row->created_at, (int) $row->id];
         }
     }
 
-    if ($result !== []) {
+    // "At or after the position" in walking order; "before the cursor" is the part of the log shown on earlier pages.
+    $at_or_after = static function (array $position, bool $inclusive) use ($wpdb, $asc): string {
+        $strict = $asc ? '>' : '<';
+        $edge = $inclusive ? $strict . '=' : $strict;
+
+        return $wpdb->prepare(
+            "kac_log.created_at {$strict}= %s AND (kac_log.created_at {$strict} %s OR kac_log.id {$edge} %d)",
+            $position[0],
+            $position[0],
+            $position[1]
+        );
+    };
+    $before_cursor = static function (array $position) use ($wpdb, $asc): string {
+        $strict = $asc ? '<' : '>';
+
+        return $wpdb->prepare(
+            "kac_log.created_at {$strict}= %s AND (kac_log.created_at {$strict} %s OR kac_log.id {$strict} %d)",
+            $position[0],
+            $position[0],
+            $position[1]
+        );
+    };
+
+    $order = []; // group key => true, in page order
+    $sessions = [];
+    $solos = [];
+    $skip = [];
+    $next = 0;
+    $position = $cursor;
+    $inclusive = true;
+    $scanned = 0;
+
+    while (true) {
+        $range = $position !== null ? ' AND ' . $at_or_after($position, $inclusive) : '';
+        $rows = $wpdb->get_results($wpdb->prepare(
+            "SELECT kac_log.id, kac_log.session_hash, kac_log.created_at FROM %i AS kac_log WHERE {$where}{$range} ORDER BY kac_log.created_at {$direction}, kac_log.id {$direction} LIMIT %d",
+            $table,
+            $batch_size
+        ));
+        $rows = is_array($rows) ? $rows : [];
+        $scanned += count($rows);
+
+        // Sessions that also have entries before the cursor were already shown on an earlier page.
+        if ($cursor !== null) {
+            $new_hashes = [];
+            foreach ($rows as $row) {
+                $hash = (string) $row->session_hash;
+                if ($hash !== '' && ! isset($sessions[$hash]) && ! isset($skip[$hash])) {
+                    $new_hashes[$hash] = true;
+                }
+            }
+            if ($new_hashes !== []) {
+                $hashes = array_keys($new_hashes);
+                $hash_placeholders = implode(',', array_fill(0, count($hashes), '%s'));
+                $earlier = $before_cursor($cursor);
+                $shown = $wpdb->get_col($wpdb->prepare(
+                    "SELECT DISTINCT kac_log.session_hash FROM %i AS kac_log WHERE {$where} AND kac_log.session_hash IN ({$hash_placeholders}) AND {$earlier}",
+                    $table,
+                    ...$hashes
+                ));
+                foreach ((array) $shown as $hash) {
+                    $skip[(string) $hash] = true;
+                }
+            }
+        }
+
+        foreach ($rows as $row) {
+            $hash = (string) $row->session_hash;
+            $key = $hash !== '' ? 's:' . $hash : 'e:' . (int) $row->id;
+            if (isset($order[$key]) || ($hash !== '' && isset($skip[$hash]))) {
+                continue;
+            }
+            if (count($order) >= $per_page) {
+                // First entry of the next page's first session.
+                $next = (int) $row->id;
+                break 2;
+            }
+            $order[$key] = true;
+            if ($hash !== '') {
+                $sessions[$hash] = true;
+            } else {
+                $solos[] = (int) $row->id;
+            }
+        }
+
+        if (count($rows) < $batch_size) {
+            break;
+        }
+        $last = end($rows);
+        $position = [(string) $last->created_at, (int) $last->id];
+        $inclusive = false;
+
+        if ($scanned >= $max_scanned) {
+            // A filter that matches little: show what was found and continue from here on the next page.
+            $later = $at_or_after($position, false);
+            $more = $wpdb->get_var($wpdb->prepare(
+                "SELECT kac_log.id FROM %i AS kac_log WHERE {$where} AND {$later} ORDER BY kac_log.created_at {$direction}, kac_log.id {$direction} LIMIT 1",
+                $table
+            ));
+            $next = (int) $more;
+            break;
+        }
+    }
+
+    $groups = [];
+    foreach (array_keys($order) as $key) {
+        $groups[$key] = ['key' => $key, 'started' => '', 'ended' => '', 'items' => []];
+    }
+
+    if ($groups !== []) {
         $in = [];
         $args = [$table];
         if ($sessions !== []) {
             $in[] = 'kac_log.session_hash IN (' . implode(',', array_fill(0, count($sessions), '%s')) . ')';
-            $args = array_merge($args, $sessions);
+            $args = array_merge($args, array_map('strval', array_keys($sessions)));
         }
         if ($solos !== []) {
             $in[] = 'kac_log.id IN (' . implode(',', array_fill(0, count($solos), '%d')) . ')';
             $args = array_merge($args, $solos);
         }
         $in_sql = implode(' OR ', $in);
-        // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Placeholders are generated above.
         $rows = $wpdb->get_results($wpdb->prepare(
             "SELECT kac_log.* FROM %i AS kac_log WHERE {$where} AND ({$in_sql}) ORDER BY kac_log.created_at {$direction}, kac_log.id {$direction} LIMIT 2000",
             ...$args
         ));
         foreach (is_array($rows) ? $rows : [] as $row) {
             $key = (string) $row->session_hash !== '' ? 's:' . (string) $row->session_hash : 'e:' . (int) $row->id;
-            if (isset($result[$key])) {
-                $result[$key]['items'][] = $row;
+            if (! isset($groups[$key])) {
+                continue;
+            }
+            $groups[$key]['items'][] = $row;
+            $time = (string) $row->created_at;
+            if ($groups[$key]['started'] === '' || strcmp($time, $groups[$key]['started']) < 0) {
+                $groups[$key]['started'] = $time;
+            }
+            if (strcmp($time, $groups[$key]['ended']) > 0) {
+                $groups[$key]['ended'] = $time;
             }
         }
     }
     // phpcs:enable
 
     return [
-        'groups' => array_values($result),
-        'total' => $total,
+        'groups' => array_values($groups),
+        'next' => $next,
+        'first' => $cursor === null,
     ];
 }
 
@@ -588,15 +776,40 @@ function kovalenko_admin_change_audit_event_counts(): array
 {
     global $wpdb;
 
-    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-    $rows = $wpdb->get_results($wpdb->prepare('SELECT event, COUNT(*) AS total FROM %i GROUP BY event', kovalenko_admin_change_audit_table()));
+    $table = kovalenko_admin_change_audit_table();
+    $cache_key = 'kovalenko_admin_change_audit_event_counts';
+    $cached = get_transient($cache_key);
 
+    // Counting a large log on every page view is slow, so the counts are cached with the highest ID they
+    // include; only newer entries are counted (a primary-key range) on the next view. Deleting entries or
+    // backfilling old ones clears the cache.
     $counts = [];
-    foreach ((array) $rows as $row) {
-        $counts[(string) $row->event] = (int) $row->total;
+    $max_id = 0;
+    if (is_array($cached) && isset($cached['counts'], $cached['max_id']) && is_array($cached['counts'])) {
+        $counts = array_map('intval', $cached['counts']);
+        $max_id = (int) $cached['max_id'];
     }
 
-    return $counts;
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+    $rows = $wpdb->get_results($wpdb->prepare('SELECT event, COUNT(*) AS total, MAX(id) AS max_id FROM %i WHERE id > %d GROUP BY event', $table, $max_id));
+    $changed = ! is_array($cached);
+    foreach ((array) $rows as $row) {
+        $event = (string) $row->event;
+        $counts[$event] = ($counts[$event] ?? 0) + (int) $row->total;
+        $max_id = max($max_id, (int) $row->max_id);
+        $changed = true;
+    }
+
+    if ($changed) {
+        set_transient($cache_key, ['counts' => $counts, 'max_id' => $max_id], DAY_IN_SECONDS);
+    }
+
+    return array_filter($counts, static fn (int $count): bool => $count > 0);
+}
+
+function kovalenko_admin_change_audit_flush_counts(): void
+{
+    delete_transient('kovalenko_admin_change_audit_event_counts');
 }
 
 /**
@@ -636,6 +849,9 @@ function kovalenko_admin_change_audit_delete_expired_logs(int $retention_days): 
     for ($i = 0; $i < 50; $i++) {
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
         $deleted = $wpdb->query($wpdb->prepare('DELETE FROM %i WHERE created_at < %s LIMIT 5000', kovalenko_admin_change_audit_table(), $cutoff));
+        if (is_int($deleted) && $deleted > 0) {
+            kovalenko_admin_change_audit_flush_counts();
+        }
         if (! is_int($deleted) || $deleted < 5000) {
             break;
         }
@@ -648,6 +864,7 @@ function kovalenko_admin_change_audit_delete_all_logs(): void
 
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.DirectDatabaseQuery.SchemaChange
     $wpdb->query($wpdb->prepare('TRUNCATE TABLE %i', kovalenko_admin_change_audit_table()));
+    kovalenko_admin_change_audit_flush_counts();
 }
 
 function kovalenko_admin_change_audit_pending_backfill_count(): int
@@ -705,6 +922,10 @@ function kovalenko_admin_change_audit_backfill_batch(int $limit = 500): int
             ['%s', '%s', '%d', '%s', '%s'],
             ['%d']
         );
+    }
+
+    if ($rows !== []) {
+        kovalenko_admin_change_audit_flush_counts();
     }
 
     return count($rows);

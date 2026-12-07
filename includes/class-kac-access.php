@@ -7,7 +7,7 @@ if (! defined('ABSPATH')) {
 }
 
 /**
- * Owner-only access, the optional second password, session-bound unlocks and attempt limiting.
+ * Access (all administrators or only the owner), the optional second password, session-bound unlocks and attempt limiting.
  */
 final class Kovalenko_Admin_Change_Audit_Access
 {
@@ -16,6 +16,9 @@ final class Kovalenko_Admin_Change_Audit_Access
     public const OPTION_PASSWORD_HASH = 'kovalenko_admin_change_audit_access_password_hash';
     public const USER_META_UNLOCK = 'kovalenko_admin_change_audit_unlocked_until';
     public const PASSWORD_CONSTANT = 'KOVALENKO_ADMIN_CHANGE_AUDIT_ACCESS_PASSWORD';
+
+    public const MODE_ALL = 'all';
+    public const MODE_OWNER = 'owner';
 
     public const MAX_ATTEMPTS = 5;
     public const ATTEMPT_WINDOW = 15 * MINUTE_IN_SECONDS;
@@ -61,6 +64,37 @@ final class Kovalenko_Admin_Change_Audit_Access
         $owner_id = self::owner_id();
 
         return $owner_id <= 0 || get_current_user_id() === $owner_id;
+    }
+
+    /** Who can open the log: every administrator (default) or only the owner. */
+    public static function mode(): string
+    {
+        return Kovalenko_Admin_Change_Audit_Settings::get('access_mode') === self::MODE_OWNER ? self::MODE_OWNER : self::MODE_ALL;
+    }
+
+    public static function is_owner_only(): bool
+    {
+        return self::mode() === self::MODE_OWNER;
+    }
+
+    /**
+     * May the current user open ChangeTrail (before the optional extra password)? Administrators only
+     * (manage_options; on multisite the site's administrators); in "Only the owner" mode just the owner.
+     * Other roles never get access: the log contains IP addresses and device details.
+     */
+    public static function can_access(): bool
+    {
+        if (! current_user_can(self::CAPABILITY)) {
+            return false;
+        }
+
+        return ! self::is_owner_only() || self::is_owner();
+    }
+
+    /** Access settings (mode, owner, extra password) can only be changed by the owner. */
+    public static function can_manage_access(): bool
+    {
+        return self::is_owner();
     }
 
     /**
@@ -216,9 +250,9 @@ final class Kovalenko_Admin_Change_Audit_Access
         delete_transient(self::attempts_key());
     }
 
-    /** Owner who can see the screen and has passed the optional password. */
+    /** User who may open the screen and has passed the optional password. */
     public static function can_view(): bool
     {
-        return self::is_owner() && self::is_unlocked();
+        return self::can_access() && self::is_unlocked();
     }
 }

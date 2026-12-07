@@ -92,7 +92,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     public function register_page(): void
     {
-        if (! Kovalenko_Admin_Change_Audit_Access::is_owner()) {
+        if (! Kovalenko_Admin_Change_Audit_Access::can_access()) {
             return;
         }
 
@@ -187,11 +187,11 @@ final class Kovalenko_Admin_Change_Audit_Admin
     }
 
     /**
-     * Owner-only "Activity logs" toolbar link, in wp-admin and on the front end.
+     * "Activity logs" toolbar link for everyone who can open the log, in wp-admin and on the front end.
      */
     public function admin_bar_link(WP_Admin_Bar $admin_bar): void
     {
-        if (! is_admin_bar_showing() || ! Kovalenko_Admin_Change_Audit_Settings::get('admin_bar') || ! Kovalenko_Admin_Change_Audit_Access::is_owner()) {
+        if (! is_admin_bar_showing() || ! Kovalenko_Admin_Change_Audit_Settings::get('admin_bar') || ! Kovalenko_Admin_Change_Audit_Access::can_access()) {
             return;
         }
 
@@ -205,7 +205,8 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     /**
      * "View logs" next to "View details" on the Plugins screen, so the log can be opened even when the
-     * toolbar link is turned off. Only the owner gets the link; other administrators see who can open it.
+     * toolbar link is turned off. Everyone who can open the log gets the link; in "Only the owner" mode other
+     * administrators see who can open it.
      * This adds no access: the page itself still checks the owner (and the extra password, if set).
      *
      * @param array<int|string, string> $meta
@@ -220,7 +221,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
             return $meta;
         }
 
-        if (Kovalenko_Admin_Change_Audit_Access::is_owner()) {
+        if (Kovalenko_Admin_Change_Audit_Access::can_access()) {
             $meta['kac_view_logs'] = '<a href="' . esc_url($this->page_url()) . '">' . esc_html__('View logs', 'kovalenko-admin-change-audit') . '</a>';
 
             return $meta;
@@ -304,16 +305,16 @@ final class Kovalenko_Admin_Change_Audit_Admin
         return wp_nonce_url(add_query_arg($args, admin_url('admin-post.php')), self::ACTION_EXPORT);
     }
 
-    private function require_owner(bool $require_unlocked = true): void
+    private function require_access(bool $require_unlocked = true): void
     {
-        if (! Kovalenko_Admin_Change_Audit_Access::is_owner() || ($require_unlocked && ! Kovalenko_Admin_Change_Audit_Access::is_unlocked())) {
+        if (! Kovalenko_Admin_Change_Audit_Access::can_access() || ($require_unlocked && ! Kovalenko_Admin_Change_Audit_Access::is_unlocked())) {
             wp_die(esc_html__('Sorry, you are not allowed to do that.', 'kovalenko-admin-change-audit'), '', ['response' => 403]);
         }
     }
 
     public function handle_unlock(): void
     {
-        $this->require_owner(false);
+        $this->require_access(false);
         check_admin_referer(self::ACTION_UNLOCK);
 
         if (Kovalenko_Admin_Change_Audit_Access::lockout_remaining() > 0) {
@@ -343,7 +344,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     public function handle_save_settings(): void
     {
-        $this->require_owner();
+        $this->require_access();
         check_admin_referer(self::ACTION_SAVE);
 
         $old = Kovalenko_Admin_Change_Audit_Settings::all();
@@ -361,6 +362,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
             'fingerprinting' => ! empty($_POST['fingerprinting']),
             'proxy_mode' => isset($_POST['proxy_mode']) ? sanitize_key(wp_unslash($_POST['proxy_mode'])) : Kovalenko_Admin_Change_Audit_Proxy::MODE_AUTO,
             'trusted_proxies' => isset($_POST['trusted_proxies']) ? sanitize_textarea_field(wp_unslash($_POST['trusted_proxies'])) : '',
+            'access_mode' => isset($_POST['access_mode']) ? sanitize_key(wp_unslash($_POST['access_mode'])) : $old['access_mode'],
         ];
         $timezone = isset($_POST['timezone']) ? sanitize_text_field(wp_unslash($_POST['timezone'])) : '';
         $new_owner = isset($_POST['owner']) ? absint($_POST['owner']) : 0;
@@ -369,8 +371,34 @@ final class Kovalenko_Admin_Change_Audit_Admin
         $remove_password = ! empty($_POST['kac_remove_password']);
         // phpcs:enable
 
+        // Access settings belong to the owner; other administrators can change everything else.
+        $manages_access = Kovalenko_Admin_Change_Audit_Access::can_manage_access();
+        if (! $manages_access) {
+            $input['access_mode'] = $old['access_mode'];
+            $input['unlock_hours'] = $old['unlock_hours'];
+            $new_owner = 0;
+            $new_password = '';
+            $confirm_password = '';
+            $remove_password = false;
+        }
+
         $new = Kovalenko_Admin_Change_Audit_Settings::sanitize($input);
         Kovalenko_Admin_Change_Audit_Settings::save($new);
+
+        if ($new['access_mode'] !== $old['access_mode']) {
+            $mode_label = static fn (string $mode): string => $mode === Kovalenko_Admin_Change_Audit_Access::MODE_OWNER
+                ? __('Only the owner', 'kovalenko-admin-change-audit')
+                : __('All administrators', 'kovalenko-admin-change-audit');
+            kovalenko_admin_change_audit_record_event('changetrail_access_changed', [
+                'object_type' => 'changetrail',
+                'object_label' => 'ChangeTrail',
+                'details' => [[
+                    'label' => __('Who can open the log', 'kovalenko-admin-change-audit'),
+                    'before' => $mode_label((string) $old['access_mode']),
+                    'after' => $mode_label((string) $new['access_mode']),
+                ]],
+            ]);
+        }
 
         if ($timezone === '' || Kovalenko_Admin_Change_Audit_Settings::is_valid_timezone($timezone)) {
             update_option(Kovalenko_Admin_Change_Audit_Settings::OPTION_TIMEZONE, $timezone, false);
@@ -423,7 +451,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
                     'object_label' => $owner->user_login,
                 ]);
 
-                if ($new_owner !== $current_user_id) {
+                if ($new_owner !== $current_user_id && Kovalenko_Admin_Change_Audit_Access::is_owner_only()) {
                     set_transient('kovalenko_admin_change_audit_transferred_' . $current_user_id, $owner->user_login, MINUTE_IN_SECONDS * 5);
                     wp_safe_redirect(admin_url());
                     exit;
@@ -500,7 +528,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     public function handle_delete_all(): void
     {
-        $this->require_owner();
+        $this->require_access();
         check_admin_referer(self::ACTION_DELETE_ALL);
 
         kovalenko_admin_change_audit_delete_all_logs();
@@ -515,7 +543,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     public function handle_save_devices(): void
     {
-        $this->require_owner();
+        $this->require_access();
         check_admin_referer(self::ACTION_SAVE_DEVICES);
 
         // phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Keys are validated and values sanitized in save_identity().
@@ -584,7 +612,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
     public function handle_ajax_name_device(): void
     {
         check_ajax_referer(self::AJAX_NAME_DEVICE, 'nonce');
-        if (! Kovalenko_Admin_Change_Audit_Access::is_owner() || ! Kovalenko_Admin_Change_Audit_Access::is_unlocked()) {
+        if (! Kovalenko_Admin_Change_Audit_Access::can_view()) {
             wp_send_json_error(null, 403);
         }
 
@@ -611,7 +639,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     public function handle_forget_device(): void
     {
-        $this->require_owner();
+        $this->require_access();
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified by check_admin_referer() right below.
         $device_id = isset($_GET['device']) ? sanitize_key(wp_unslash($_GET['device'])) : '';
         check_admin_referer(self::ACTION_FORGET_DEVICE . '_' . $device_id);
@@ -632,7 +660,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
 
     public function handle_export(): void
     {
-        $this->require_owner();
+        $this->require_access();
         check_admin_referer(self::ACTION_EXPORT);
 
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Verified by check_admin_referer() above.

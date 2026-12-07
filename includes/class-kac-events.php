@@ -121,6 +121,8 @@ final class Kovalenko_Admin_Change_Audit_Events
             /* translators: %s: new owner username */
             'changetrail_owner_changed' => [self::GROUP_SETTINGS, __('Log owner changed', 'kovalenko-admin-change-audit'), __('Transferred the activity log to %s', 'kovalenko-admin-change-audit')],
             /* translators: %s: always "ChangeTrail" */
+            'changetrail_access_changed' => [self::GROUP_SETTINGS, __('Log access changed', 'kovalenko-admin-change-audit'), __('Changed who can open %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: always "ChangeTrail" */
             'changetrail_password_changed' => [self::GROUP_SETTINGS, __('Log password changed', 'kovalenko-admin-change-audit'), __('Changed the %s access password', 'kovalenko-admin-change-audit')],
             /* translators: %s: always "ChangeTrail" */
             'changetrail_unlock_failed' => [self::GROUP_SETTINGS, __('Wrong log password', 'kovalenko-admin-change-audit'), __('Entered a wrong %s access password', 'kovalenko-admin-change-audit')],

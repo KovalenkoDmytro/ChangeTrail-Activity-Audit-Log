@@ -31,7 +31,7 @@ The log lives under **Tools > ChangeTrail** and looks like the rest of WordPress
 
 **Built for privacy and control**
 
-* Only one administrator (the owner) can open the log. Ownership can be handed over in the settings.
+* Every administrator can open the log by default; under Settings > Access the log owner can limit it to themselves. Editors and other roles never have access.
 * Optional extra password, with a lock after 5 wrong tries and an unlock that ends when you log out.
 * Choose how long entries are kept, from 7 days to forever. Old entries are removed automatically.
 * Turn activity types on or off, and ignore noisy post types and custom fields.
@@ -43,14 +43,16 @@ The log lives under **Tools > ChangeTrail** and looks like the rest of WordPress
 == Installation ==
 
 1. Install ChangeTrail from **Plugins > Add New**, or upload the plugin folder to `/wp-content/plugins/`.
-2. Activate it. The administrator who activates it becomes the log owner.
+2. Activate it. Every administrator can open it under Tools > ChangeTrail; the administrator who activates it becomes the log owner, who manages the access settings.
 3. Open **Tools > ChangeTrail**. Use the **Settings** tab to choose what to log, how long to keep it and your timezone.
 
 == Frequently Asked Questions ==
 
 = Who can see the log? =
 
-Only the owner: the administrator who activated the plugin, or whoever the owner handed it over to under Settings > Access. Other administrators do not see the menu item; on the Plugins screen they see which account can open the log. The owner gets a "View logs" link there, next to "View details".
+By default every administrator of the site (on multisite, the site's administrators). Editors, authors and other roles never have access, because the log contains IP addresses and device details.
+
+Under Settings > Access the log owner (the administrator who activated the plugin, or whoever it was handed over to) can choose "Only the owner". Then other administrators do not see the menu item, and on the Plugins screen they see which account can open the log. Only the owner can change the access settings and the extra password. Everyone with access gets a "View logs" link on the Plugins screen, next to "View details".
 
 Keep in mind that any administrator can still deactivate or delete plugins. ChangeTrail logs it when it is deactivated, but it cannot stop another administrator who has full control of the site.
 
@@ -102,13 +104,14 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 1. The activity log with views, filters, search, person/device column and before/after details.
 2. The People & devices tab: say who uses each computer, pick a colour, or forget a device.
-3. Settings: retention, timezone, what to log, owner and extra password.
+3. Settings: retention, timezone, what to log, who can open the log, owner and extra password.
 
 == Changelog ==
 
 = 3.1.1 =
 
-* New: a "View logs" link next to "View details" on the Plugins screen opens the log directly, also when the toolbar link is turned off. It is shown only to the ChangeTrail owner; other administrators see which account can open the log.
+* New: every administrator can open the log by default (log, sessions, people & devices, CSV export and settings). Settings > Access has a new "Who can open the log" choice: "All administrators" (default, also after updating) or "Only the owner" (the previous behaviour). Only the owner can change access settings, the owner and the extra password; changes of the access mode are logged. Editors and other roles still have no access.
+* New: a "View logs" link next to "View details" on the Plugins screen opens the log directly, also when the toolbar link is turned off. It is shown to everyone who can open the log; with "Only the owner", other administrators see which account can open it. The toolbar link follows the same rules.
 * Changed: the "Settings" link under the plugin name was replaced by the "View logs" link.
 * Fixed: on large logs (hundreds of thousands of entries) the log screen, and especially "Full history" and the Sessions view, could take 10–20 seconds and tie up the server. The Sessions view now finds sessions page by page through an index and links pages with "Newest" / "Older sessions" instead of page numbers, so it never groups or counts the whole log; the activity type counts are cached and only new entries are counted; "Used a new device is shown once" no longer runs a subquery for every entry.
 * Database: three indexes are replaced by wider ones – (object type, object ID, date), (session, date) and (user, username) – in a single one-time update. Entries are not changed.
@@ -199,7 +202,7 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 = 3.1.1 =
 
-Adds a "View logs" link on the Plugins screen and makes the log, "Full history" and the Sessions view fast on large logs. Updates three database indexes once; entries are kept.
+All administrators can now open the log (the owner can limit it under Settings > Access). Adds a "View logs" link on the Plugins screen and makes the log fast on large sites. Updates three database indexes once.
 
 = 3.1.0 =
 

@@ -16,7 +16,7 @@ ChangeTrail is a free WordPress plugin that keeps a private log of important cha
 - Records changes to key site settings, such as the site address or admin email.
 - Shows which computer and browser did it on every entry (device cookie, login session, browser and an optional device fingerprint), so people sharing one account and one office IP can be told apart. Devices can be named in the **Devices** tab.
 - Shows everything under **Tools > ChangeTrail** in a list that looks like the rest of WordPress, with search and filters.
-- Only the site owner can open the log, and you can add an extra password.
+- Only administrators can open the log (or, if you choose, only the log owner), and you can add an extra password.
 - Lets you choose how long to keep entries, export them to CSV, or delete them.
 
 ## Privacy

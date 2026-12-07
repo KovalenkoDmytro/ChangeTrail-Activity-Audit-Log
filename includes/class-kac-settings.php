@@ -40,7 +40,7 @@ final class Kovalenko_Admin_Change_Audit_Settings
     ];
 
     /**
-     * @return array{retention_days: int, admin_bar: bool, groups: list<string>, excluded_post_types: list<string>, excluded_meta_keys: list<string>, unlock_hours: int, keep_data: bool, fingerprinting: bool, proxy_mode: string, trusted_proxies: list<string>}
+     * @return array{retention_days: int, admin_bar: bool, groups: list<string>, excluded_post_types: list<string>, excluded_meta_keys: list<string>, unlock_hours: int, keep_data: bool, fingerprinting: bool, proxy_mode: string, trusted_proxies: list<string>, access_mode: string}
      */
     public static function defaults(): array
     {
@@ -55,11 +55,12 @@ final class Kovalenko_Admin_Change_Audit_Settings
             'fingerprinting' => true,
             'proxy_mode' => Kovalenko_Admin_Change_Audit_Proxy::MODE_AUTO,
             'trusted_proxies' => [],
+            'access_mode' => Kovalenko_Admin_Change_Audit_Access::MODE_ALL,
         ];
     }
 
     /**
-     * @return array{retention_days: int, admin_bar: bool, groups: list<string>, excluded_post_types: list<string>, excluded_meta_keys: list<string>, unlock_hours: int, keep_data: bool, fingerprinting: bool, proxy_mode: string, trusted_proxies: list<string>}
+     * @return array{retention_days: int, admin_bar: bool, groups: list<string>, excluded_post_types: list<string>, excluded_meta_keys: list<string>, unlock_hours: int, keep_data: bool, fingerprinting: bool, proxy_mode: string, trusted_proxies: list<string>, access_mode: string}
      */
     public static function all(): array
     {
@@ -76,7 +77,7 @@ final class Kovalenko_Admin_Change_Audit_Settings
     /**
      * @param array<string, mixed> $input
      *
-     * @return array{retention_days: int, admin_bar: bool, groups: list<string>, excluded_post_types: list<string>, excluded_meta_keys: list<string>, unlock_hours: int, keep_data: bool, fingerprinting: bool, proxy_mode: string, trusted_proxies: list<string>}
+     * @return array{retention_days: int, admin_bar: bool, groups: list<string>, excluded_post_types: list<string>, excluded_meta_keys: list<string>, unlock_hours: int, keep_data: bool, fingerprinting: bool, proxy_mode: string, trusted_proxies: list<string>, access_mode: string}
      */
     public static function sanitize(array $input): array
     {
@@ -125,6 +126,7 @@ final class Kovalenko_Admin_Change_Audit_Settings
             'fingerprinting' => (bool) ($input['fingerprinting'] ?? true),
             'proxy_mode' => $proxy_mode,
             'trusted_proxies' => Kovalenko_Admin_Change_Audit_Proxy::sanitize_ranges($input['trusted_proxies'] ?? []),
+            'access_mode' => ($input['access_mode'] ?? '') === Kovalenko_Admin_Change_Audit_Access::MODE_OWNER ? Kovalenko_Admin_Change_Audit_Access::MODE_OWNER : Kovalenko_Admin_Change_Audit_Access::MODE_ALL,
         ];
     }
 

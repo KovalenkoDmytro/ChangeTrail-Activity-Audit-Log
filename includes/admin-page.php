@@ -148,7 +148,7 @@ function kovalenko_admin_change_audit_anonymous_actor(object $item): array
 
 function kovalenko_admin_change_audit_render_page(Kovalenko_Admin_Change_Audit_Admin $admin): void
 {
-    if (! Kovalenko_Admin_Change_Audit_Access::is_owner()) {
+    if (! Kovalenko_Admin_Change_Audit_Access::can_access()) {
         wp_die(esc_html__('Sorry, you are not allowed to access this page.', 'kovalenko-admin-change-audit'), '', ['response' => 403]);
     }
 
@@ -346,7 +346,7 @@ function kovalenko_admin_change_audit_render_settings(Kovalenko_Admin_Change_Aud
 
     echo '<tr><th scope="row">' . esc_html__('Toolbar', 'kovalenko-admin-change-audit') . '</th><td>';
     echo '<label for="kac-admin-bar"><input type="checkbox" id="kac-admin-bar" name="admin_bar" value="1"' . checked($settings['admin_bar'], true, false) . '> ' . esc_html__('Show an "Activity logs" link in the toolbar', 'kovalenko-admin-change-audit') . '</label>';
-    echo '<p class="description">' . esc_html__('Only you, the log owner, see this link, in the dashboard and on the site.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '<p class="description">' . esc_html__('Shown to everyone who can open the log, in the dashboard and on the site.', 'kovalenko-admin-change-audit') . '</p>';
     echo '</td></tr>';
     echo '</tbody></table>';
 
@@ -423,13 +423,39 @@ function kovalenko_admin_change_audit_render_settings(Kovalenko_Admin_Change_Aud
     echo '<h2>' . esc_html__('Access', 'kovalenko-admin-change-audit') . '</h2>';
     echo '<table class="form-table" role="presentation"><tbody>';
 
+    $manages_access = Kovalenko_Admin_Change_Audit_Access::can_manage_access();
+    $owner_user = get_userdata(Kovalenko_Admin_Change_Audit_Access::owner_id());
+    if (! $manages_access) {
+        echo '<tr><td colspan="2" class="kac-access-note"><div class="notice notice-info inline"><p>' . esc_html(sprintf(
+            /* translators: %s: display name and username of the log owner */
+            __('Only the log owner, %s, can change these access settings.', 'kovalenko-admin-change-audit'),
+            $owner_user instanceof WP_User ? $owner_user->display_name . ' (' . $owner_user->user_login . ')' : __('the owner', 'kovalenko-admin-change-audit')
+        )) . '</p></div></td></tr>';
+    }
+
+    $owner_only = Kovalenko_Admin_Change_Audit_Access::is_owner_only();
+    echo '<tr><th scope="row">' . esc_html__('Who can open the log', 'kovalenko-admin-change-audit') . '</th><td><fieldset><legend class="screen-reader-text">' . esc_html__('Who can open the log', 'kovalenko-admin-change-audit') . '</legend>';
+    $access_modes = [
+        Kovalenko_Admin_Change_Audit_Access::MODE_ALL => [__('All administrators', 'kovalenko-admin-change-audit'), __('Every administrator of this site can open the log, sessions, people & devices, the CSV export and these settings.', 'kovalenko-admin-change-audit')],
+        Kovalenko_Admin_Change_Audit_Access::MODE_OWNER => [__('Only the owner', 'kovalenko-admin-change-audit'), __('Only the log owner below can open ChangeTrail. Other administrators do not see the menu item.', 'kovalenko-admin-change-audit')],
+    ];
+    foreach ($access_modes as $mode => [$label, $help]) {
+        echo '<label><input type="radio" name="access_mode" value="' . esc_attr($mode) . '"' . checked(Kovalenko_Admin_Change_Audit_Access::mode(), $mode, false) . disabled(! $manages_access, true, false) . '> <strong>' . esc_html($label) . '</strong></label>';
+        echo '<p class="description kac-checkbox-help">' . esc_html($help) . '</p>';
+    }
+    echo '<p class="description">' . esc_html__('Editors, authors and other roles never have access: the log contains IP addresses and device details.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '</fieldset></td></tr>';
+
     echo '<tr><th scope="row"><label for="kac-owner">' . esc_html__('Log owner', 'kovalenko-admin-change-audit') . '</label></th><td>';
-    echo '<select id="kac-owner" name="owner" data-kac-current="' . esc_attr((string) Kovalenko_Admin_Change_Audit_Access::owner_id()) . '" data-kac-confirm="' . esc_attr__('Only the new owner will be able to open ChangeTrail, and you will lose access. Continue?', 'kovalenko-admin-change-audit') . '">';
+    $confirm = $owner_only
+        ? __('Only the new owner will be able to open ChangeTrail, and you will lose access. Continue?', 'kovalenko-admin-change-audit')
+        : __('Only the new owner will be able to change these access settings. Continue?', 'kovalenko-admin-change-audit');
+    echo '<select id="kac-owner" name="owner" data-kac-current="' . esc_attr((string) Kovalenko_Admin_Change_Audit_Access::owner_id()) . '" data-kac-confirm="' . esc_attr($confirm) . '"' . disabled(! $manages_access, true, false) . '>';
     foreach (Kovalenko_Admin_Change_Audit_Access::eligible_owners() as $user) {
         echo '<option value="' . esc_attr((string) $user->ID) . '"' . selected(Kovalenko_Admin_Change_Audit_Access::owner_id(), $user->ID, false) . '>' . esc_html(sprintf('%s (%s)', $user->display_name, $user->user_login)) . '</option>';
     }
     echo '</select>';
-    echo '<p class="description">' . esc_html__('Only this administrator can see the log and these settings. Choosing someone else hands the log over to them.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '<p class="description">' . esc_html__('The owner manages these access settings and, with "Only the owner", is the only one who can open the log. Choosing someone else hands this over to them.', 'kovalenko-admin-change-audit') . '</p>';
     echo '</td></tr>';
 
     echo '<tr><th scope="row">' . esc_html__('Access password', 'kovalenko-admin-change-audit') . '</th><td>';
@@ -438,19 +464,21 @@ function kovalenko_admin_change_audit_render_settings(Kovalenko_Admin_Change_Aud
     } else {
         $has_password = Kovalenko_Admin_Change_Audit_Access::saved_hash() !== '';
         echo '<p>' . esc_html($has_password ? __('An extra password is set.', 'kovalenko-admin-change-audit') : __('No extra password. Your WordPress login is enough.', 'kovalenko-admin-change-audit')) . '</p>';
-        echo '<p><label for="kac-new-password">' . esc_html($has_password ? __('New password', 'kovalenko-admin-change-audit') : __('Password', 'kovalenko-admin-change-audit')) . '</label><br>';
-        echo '<input type="password" id="kac-new-password" name="kac_new_password" class="regular-text" autocomplete="new-password" minlength="8"></p>';
-        echo '<p><label for="kac-confirm-password">' . esc_html__('Repeat password', 'kovalenko-admin-change-audit') . '</label><br>';
-        echo '<input type="password" id="kac-confirm-password" name="kac_confirm_password" class="regular-text" autocomplete="new-password" minlength="8"></p>';
-        if ($has_password) {
-            echo '<p><label for="kac-remove-password"><input type="checkbox" id="kac-remove-password" name="kac_remove_password" value="1"> ' . esc_html__('Remove the extra password', 'kovalenko-admin-change-audit') . '</label></p>';
+        if ($manages_access) {
+            echo '<p><label for="kac-new-password">' . esc_html($has_password ? __('New password', 'kovalenko-admin-change-audit') : __('Password', 'kovalenko-admin-change-audit')) . '</label><br>';
+            echo '<input type="password" id="kac-new-password" name="kac_new_password" class="regular-text" autocomplete="new-password" minlength="8"></p>';
+            echo '<p><label for="kac-confirm-password">' . esc_html__('Repeat password', 'kovalenko-admin-change-audit') . '</label><br>';
+            echo '<input type="password" id="kac-confirm-password" name="kac_confirm_password" class="regular-text" autocomplete="new-password" minlength="8"></p>';
+            if ($has_password) {
+                echo '<p><label for="kac-remove-password"><input type="checkbox" id="kac-remove-password" name="kac_remove_password" value="1"> ' . esc_html__('Remove the extra password', 'kovalenko-admin-change-audit') . '</label></p>';
+            }
         }
-        echo '<p class="description">' . esc_html__('Optional. Asked before the log opens, on top of your WordPress login. After 5 wrong tries the screen locks for 15 minutes.', 'kovalenko-admin-change-audit') . '</p>';
+        echo '<p class="description">' . esc_html__('Optional. Asked before the log opens, on top of the WordPress login, from everyone who can open it. After 5 wrong tries the screen locks for 15 minutes.', 'kovalenko-admin-change-audit') . '</p>';
     }
     echo '</td></tr>';
 
     echo '<tr><th scope="row"><label for="kac-unlock-hours">' . esc_html__('Stay unlocked for', 'kovalenko-admin-change-audit') . '</label></th><td>';
-    echo '<select id="kac-unlock-hours" name="unlock_hours">';
+    echo '<select id="kac-unlock-hours" name="unlock_hours"' . disabled(! $manages_access, true, false) . '>';
     foreach (Kovalenko_Admin_Change_Audit_Settings::UNLOCK_CHOICES as $hours) {
         /* translators: %d: number of hours */
         echo '<option value="' . esc_attr((string) $hours) . '"' . selected($settings['unlock_hours'], $hours, false) . '>' . esc_html(sprintf(_n('%d hour', '%d hours', $hours, 'kovalenko-admin-change-audit'), $hours)) . '</option>';

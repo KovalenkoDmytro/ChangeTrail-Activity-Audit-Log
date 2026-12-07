@@ -84,8 +84,10 @@ confirm() {
         read -r answer || answer=''
         printf '\n'
     fi
+    answer=$(printf '%s' "$answer" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    # Also accept Cyrillic "у"/"так" (typed with a Ukrainian keyboard layout).
     case "$answer" in
-        y|Y|yes|YES|Yes) return 0 ;;
+        y|Y|yes|YES|Yes|у|У|так|Так|ТАК) return 0 ;;
         *) return 1 ;;
     esac
 }

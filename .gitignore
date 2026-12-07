@@ -2,3 +2,4 @@
 .idea
 wordpress-org-build/
 svn-kac/
+.env

@@ -6,7 +6,8 @@
 #
 # Steps: check versions -> build -> svn checkout/update -> sync trunk and assets
 # -> svn add/rm -> svn cp trunk tags/<version> -> show status -> confirm -> svn commit.
-# Passwords are never stored or passed: svn asks for it when committing.
+# Credentials: WPORG_USER / WPORG_PASSWORD from the environment or from .env in the
+# project root (git-ignored). Without a password, svn asks for it when committing.
 #
 # Works with the macOS system bash (3.2).
 
@@ -59,9 +60,12 @@ Options:
 Environment:
   SVN_DIR     SVN working copy (default: ~/svn/$PLUGIN_SLUG)
   SVN_URL     SVN repository (default: https://plugins.svn.wordpress.org/$PLUGIN_SLUG)
-  WPORG_USER  WordPress.org username for the commit (asked if not set)
+  WPORG_USER      WordPress.org username for the commit (asked if not set)
+  WPORG_PASSWORD  WordPress.org SVN password (Profile > Account & Security >
+                  SVN password); svn asks for it if not set
+  ENV_FILE        file to read these from (default: <project>/.env, git-ignored)
 
-The password is never stored by this script; svn asks for it when committing.
+The password is passed to svn on stdin and is not cached by svn.
 USAGE
 }
 
@@ -73,6 +77,23 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# Load WPORG_USER / WPORG_PASSWORD from .env (KEY=VALUE lines; not executed as shell).
+# Values already set in the environment win.
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
+if [ -f "$ENV_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in ''|'#'*) continue ;; esac
+        key="${line%%=*}"; val="${line#*=}"
+        key="$(printf '%s' "$key" | sed 's/^export[[:space:]]*//;s/[[:space:]]*$//')"
+        case "$val" in \"*\") val="${val#\"}"; val="${val%\"}" ;; \'*\') val="${val#\'}"; val="${val%\'}" ;; esac
+        case "$key" in
+            WPORG_USER)     [ -n "${WPORG_USER:-}" ]     || WPORG_USER="$val" ;;
+            WPORG_PASSWORD) [ -n "${WPORG_PASSWORD:-}" ] || WPORG_PASSWORD="$val" ;;
+        esac
+    done < "$ENV_FILE"
+fi
 
 # Ask a yes/no question; default is No. Reads from the terminal when there is one.
 confirm() {
@@ -282,6 +303,15 @@ if [ -z "$USERNAME" ]; then
 fi
 [ -n "$USERNAME" ] || die "no WordPress.org username given (set WPORG_USER)."
 
-info "committing as $USERNAME (svn will ask for the password if it needs it)"
-svn commit -m "Release $VERSION" --username "$USERNAME" trunk assets "tags/$VERSION"
+if [ -n "${WPORG_PASSWORD:-}" ]; then
+    info "committing as $USERNAME (password from ${ENV_FILE##*/} / environment)"
+    if ! printf '%s' "$WPORG_PASSWORD" | svn commit -m "Release $VERSION" \
+            --username "$USERNAME" --password-from-stdin --non-interactive --no-auth-cache \
+            trunk assets "tags/$VERSION"; then
+        die "svn commit failed. If it is an authentication error, check WPORG_USER and WPORG_PASSWORD in $ENV_FILE (use the SVN password from wordpress.org Profile > Account & Security). Local changes are kept in $SVN_DIR; run the script again."
+    fi
+else
+    info "committing as $USERNAME (svn will ask for the password if it needs it)"
+    svn commit -m "Release $VERSION" --username "$USERNAME" trunk assets "tags/$VERSION"
+fi
 ok "released $VERSION: https://wordpress.org/plugins/$PLUGIN_SLUG/"

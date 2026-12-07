@@ -5,3 +5,5 @@ application
 README.md
 wordpress-org-build
 bin
+.env
+.env.example

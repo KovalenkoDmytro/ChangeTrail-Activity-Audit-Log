@@ -2,7 +2,7 @@
 #
 # Release ChangeTrail to the WordPress.org plugin SVN repository.
 #
-#   bin/release-wordpress-org.sh [--dry-run] [--help]
+#   bin/release-wordpress-org.sh [--dry-run] [--build-only] [--help]
 #
 # Steps: check versions -> build -> svn checkout/update -> sync trunk and assets
 # -> svn add/rm -> svn cp trunk tags/<version> -> show status -> confirm -> svn commit.
@@ -17,14 +17,18 @@ PLUGIN_SLUG="kovalenko-admin-change-audit"
 MAIN_FILE="activity-logger-site-owners.php"
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_SCRIPT="$ROOT_DIR/build-wordpress-org-package.sh"
-BUILD_TRUNK="$ROOT_DIR/wordpress-org-build/trunk"
-BUILD_ASSETS="$ROOT_DIR/wordpress-org-build/assets"
+BUILD_ROOT="$ROOT_DIR/wordpress-org-build"
+BUILD_TRUNK="$BUILD_ROOT/trunk"
+BUILD_ASSETS="$BUILD_ROOT/assets"
+STAGE_ROOT="$BUILD_ROOT/package"
+STAGE_DIR="$STAGE_ROOT/$PLUGIN_SLUG"
+ZIP_PATH="$BUILD_ROOT/$PLUGIN_SLUG.zip"
 
 SVN_URL="${SVN_URL:-https://plugins.svn.wordpress.org/$PLUGIN_SLUG}"
 SVN_DIR="${SVN_DIR:-$HOME/svn/$PLUGIN_SLUG}"
 
 DRY_RUN=0
+BUILD_ONLY=0
 
 if [ -t 1 ]; then
     C_RED=$'\033[31m'; C_YEL=$'\033[33m'; C_GRN=$'\033[32m'; C_BLD=$'\033[1m'; C_OFF=$'\033[0m'
@@ -39,13 +43,13 @@ die()  { printf '%serror:%s %s\n' "$C_RED" "$C_OFF" "$*" >&2; exit 1; }
 
 usage() {
     cat <<USAGE
-Usage: bin/release-wordpress-org.sh [--dry-run] [--help]
+Usage: bin/release-wordpress-org.sh [--dry-run] [--build-only] [--help]
 
 Builds the plugin and releases it to WordPress.org SVN:
   1. reads the version from $MAIN_FILE and checks it equals "Stable tag" in readme.txt
   2. aborts if tags/<version> already exists in SVN
   3. warns (and asks) if the git tree is dirty or the branch is not main
-  4. runs build-wordpress-org-package.sh
+  4. builds the package into wordpress-org-build/ (trunk/, assets/, zip)
   5. checks out (first time) or updates the SVN working copy
   6. syncs the built trunk (rsync --delete) and the wordpress.org assets
      (banners, icons, screenshots; sets svn:mime-type for png/jpg/gif/svg)
@@ -55,6 +59,8 @@ Builds the plugin and releases it to WordPress.org SVN:
 Options:
   --dry-run   do everything up to the commit, show what would be committed,
               then undo the local SVN changes. Nothing is sent to WordPress.org.
+  --build-only  only build wordpress-org-build/ and the zip
+                (wordpress-org-build/$PLUGIN_SLUG-<version>.zip); no SVN at all
   -h, --help  show this help
 
 Environment:
@@ -72,6 +78,7 @@ USAGE
 while [ $# -gt 0 ]; do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
+        --build-only) BUILD_ONLY=1 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "unknown option: $1" ;;
     esac
@@ -141,11 +148,40 @@ read_header() {
     { grep -m 1 -E "^[[:space:]*]*$1:" "$2" || true; } | sed -e "s/^[[:space:]*]*$1:[[:space:]]*//" -e 's/[[:space:]].*$//' | tr -d '\r'
 }
 
+# Build the WordPress.org package: wordpress-org-build/{trunk,assets,package/<slug>} and the zip.
+# The project folder itself is never a build target.
+build_package() {
+    case "$STAGE_DIR" in
+        "$BUILD_ROOT"/package/?*) ;;
+        *) die "refusing to build: unexpected staging path: $STAGE_DIR" ;;
+    esac
+    rm -rf "$BUILD_TRUNK" "$BUILD_ASSETS" "$STAGE_ROOT"
+    rm -f "$ZIP_PATH"
+    mkdir -p "$STAGE_DIR/assets" "$STAGE_DIR/includes" "$STAGE_DIR/languages" "$BUILD_ASSETS"
+
+    cp "$ROOT_DIR/$MAIN_FILE" "$ROOT_DIR/readme.txt" "$ROOT_DIR/uninstall.php" "$STAGE_DIR/"
+    cp "$ROOT_DIR/assets/admin.css" "$ROOT_DIR/assets/admin.js" "$ROOT_DIR/assets/device.js" "$STAGE_DIR/assets/"
+    cp "$ROOT_DIR/includes/"*.php "$STAGE_DIR/includes/"
+    cp "$ROOT_DIR/languages/index.php" "$STAGE_DIR/languages/"
+
+    # SVN trunk uses the same file set as the package.
+    mkdir -p "$BUILD_TRUNK"
+    cp -R "$STAGE_DIR/." "$BUILD_TRUNK/"
+
+    # wordpress.org page assets (icons, banner) - not part of the plugin itself.
+    cp "$ROOT_DIR/assets/icon-128x128.png" "$ROOT_DIR/assets/icon-256x256.png" \
+       "$ROOT_DIR/assets/banner-772x250.png" "$BUILD_ASSETS/"
+
+    ( cd "$STAGE_ROOT" && zip -rq "$ZIP_PATH" "$PLUGIN_SLUG" )
+    cp "$ZIP_PATH" "$BUILD_ROOT/$PLUGIN_SLUG-$VERSION.zip"
+}
+
 # ---------------------------------------------------------------- tools
-command -v svn >/dev/null 2>&1 || die "svn is not installed. On macOS: brew install subversion"
-command -v rsync >/dev/null 2>&1 || die "rsync is not installed. On macOS: brew install rsync"
-command -v zip >/dev/null 2>&1 || die "zip is not installed (needed by the build script)."
-[ -f "$BUILD_SCRIPT" ] || die "build script not found: $BUILD_SCRIPT"
+command -v zip >/dev/null 2>&1 || die "zip is not installed."
+if [ "$BUILD_ONLY" -eq 0 ]; then
+    command -v svn >/dev/null 2>&1 || die "svn is not installed. On macOS: brew install subversion"
+    command -v rsync >/dev/null 2>&1 || die "rsync is not installed. On macOS: brew install rsync"
+fi
 
 # ---------------------------------------------------------------- version
 VERSION="$(read_header 'Version' "$ROOT_DIR/$MAIN_FILE")"
@@ -157,6 +193,15 @@ case "$VERSION" in
     *[!0-9A-Za-z.-]*) die "unexpected version format: $VERSION" ;;
 esac
 ok "version $VERSION (plugin header and Stable tag match)"
+
+if [ "$BUILD_ONLY" -eq 1 ]; then
+    info "building the package"
+    build_package
+    ok "trunk:  $BUILD_TRUNK"
+    ok "assets: $BUILD_ASSETS"
+    ok "zip:    $BUILD_ROOT/$PLUGIN_SLUG-$VERSION.zip"
+    exit 0
+fi
 [ "$DRY_RUN" -eq 1 ] && info "dry run: nothing will be committed"
 
 info "checking that tags/$VERSION does not exist in $SVN_URL"
@@ -188,7 +233,7 @@ fi
 
 # ---------------------------------------------------------------- build
 info "building the package"
-sh "$BUILD_SCRIPT"
+build_package
 [ -f "$BUILD_TRUNK/$MAIN_FILE" ] || die "build did not produce $BUILD_TRUNK/$MAIN_FILE"
 BUILT_VERSION="$(read_header 'Version' "$BUILD_TRUNK/$MAIN_FILE")"
 [ "$BUILT_VERSION" = "$VERSION" ] || die "built trunk has version $BUILT_VERSION, expected $VERSION"

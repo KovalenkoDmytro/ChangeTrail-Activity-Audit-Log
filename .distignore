@@ -4,6 +4,6 @@
 application
 README.md
 wordpress-org-build
-bin
+scripts
 .env
 .env.example

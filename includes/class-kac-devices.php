@@ -338,6 +338,68 @@ final class Kovalenko_Admin_Change_Audit_Devices
         return self::display_name($device) !== '';
     }
 
+    /**
+     * Whether the "who uses this device?" gate is on: the setting (on by default), the
+     * KOVALENKO_ADMIN_CHANGE_AUDIT_DEVICE_GATE constant (false turns it off, e.g. as an escape hatch in
+     * wp-config.php) and the kovalenko_admin_change_audit_device_gate filter.
+     */
+    public static function gate_enabled(): bool
+    {
+        $enabled = (bool) Kovalenko_Admin_Change_Audit_Settings::get('device_gate');
+        if (defined('KOVALENKO_ADMIN_CHANGE_AUDIT_DEVICE_GATE') && ! constant('KOVALENKO_ADMIN_CHANGE_AUDIT_DEVICE_GATE')) {
+            $enabled = false;
+        }
+
+        return (bool) apply_filters('kovalenko_admin_change_audit_device_gate', $enabled);
+    }
+
+    /** Device ID the browser actually sent in this request (not one issued during it). */
+    public static function cookie_id(): string
+    {
+        $cookie = isset($_COOKIE[self::COOKIE]) ? sanitize_key(wp_unslash($_COOKIE[self::COOKIE])) : '';
+
+        return self::is_valid_id($cookie) ? $cookie : '';
+    }
+
+    /**
+     * True when the current browser must say who uses it before the log, its data or any log action is
+     * available: the gate is on and the device is unknown or has neither a person nor a device name.
+     * Devices named before the gate existed (person or name) count as registered.
+     */
+    public static function needs_registration(): bool
+    {
+        if (! self::gate_enabled()) {
+            return false;
+        }
+
+        $device_id = self::current_id();
+
+        return $device_id === '' || ! self::is_named(self::get($device_id));
+    }
+
+    /**
+     * Identity to pre-fill in the gate: the device's own values, else those of the known device its
+     * fingerprint matched (same computer after cookies were cleared).
+     *
+     * @return array{person: string, label: string, color: string}
+     */
+    public static function suggested_identity(?object $device): array
+    {
+        $source = $device;
+        if ($device !== null && ! self::is_named($device) && (string) $device->same_as !== '') {
+            $match = self::get((string) $device->same_as);
+            if (self::is_named($match)) {
+                $source = $match;
+            }
+        }
+
+        return [
+            'person' => $source !== null ? (string) ($source->person ?? '') : '',
+            'label' => $source !== null ? (string) $source->label : '',
+            'color' => $source !== null ? (string) ($source->color ?? '') : '',
+        ];
+    }
+
     /** Colour choices for people and devices: name => hue. */
     public static function colors(): array
     {

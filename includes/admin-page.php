@@ -162,6 +162,16 @@ function kovalenko_admin_change_audit_render_page(Kovalenko_Admin_Change_Audit_A
         return;
     }
 
+    // Unregistered device: only the mandatory "Who uses this device?" form is sent. No tabs, list table,
+    // filters, counts or device data are in the HTML, so hiding the form with CSS or devtools shows nothing.
+    if (Kovalenko_Admin_Change_Audit_Devices::needs_registration()) {
+        echo '<h1>' . esc_html__('ChangeTrail', 'kovalenko-admin-change-audit') . '</h1>';
+        kovalenko_admin_change_audit_render_device_gate($admin);
+        echo '</div>';
+
+        return;
+    }
+
     $tab = $admin->current_tab();
     $table = $admin->list_table();
 
@@ -249,6 +259,53 @@ function kovalenko_admin_change_audit_render_log(Kovalenko_Admin_Change_Audit_Ad
         __('Times are shown in %s.', 'kovalenko-admin-change-audit'),
         Kovalenko_Admin_Change_Audit_Settings::timezone_name()
     )) . ' <a href="' . esc_url($admin->page_url('settings')) . '">' . esc_html__('Change', 'kovalenko-admin-change-audit') . '</a></p>';
+}
+
+/**
+ * The mandatory "Who uses this device?" dialog shown before anything else when the current browser's device
+ * has no person or name yet. A plain form posted to admin-post.php, so it works without JavaScript; there is
+ * no Cancel, close button, Escape or backdrop close. Person and device name are both required.
+ */
+function kovalenko_admin_change_audit_render_device_gate(Kovalenko_Admin_Change_Audit_Admin $admin): void
+{
+    // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only error flag set by our own redirect.
+    $error = isset($_GET['device_error']) ? sanitize_key(wp_unslash($_GET['device_error'])) : '';
+
+    $device_id = Kovalenko_Admin_Change_Audit_Devices::current_id();
+    $device = Kovalenko_Admin_Change_Audit_Devices::get($device_id);
+    $suggested = Kovalenko_Admin_Change_Audit_Devices::suggested_identity($device);
+    $code = Kovalenko_Admin_Change_Audit_Devices::code($device_id);
+    $redirect = isset($_SERVER['REQUEST_URI']) ? remove_query_arg('device_error', esc_url_raw(wp_unslash($_SERVER['REQUEST_URI']))) : $admin->page_url();
+
+    echo '<div class="kac-gate-backdrop" aria-hidden="true"></div>';
+    echo '<div id="kac-device-gate" class="kac-popover kac-gate" role="dialog" aria-modal="true" aria-labelledby="kac-gate-title" aria-describedby="kac-gate-intro">';
+    echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '">';
+    echo '<input type="hidden" name="action" value="' . esc_attr($admin->register_device_action()) . '">';
+    echo '<input type="hidden" name="redirect_to" value="' . esc_attr($redirect) . '">';
+    wp_nonce_field($admin->register_device_action());
+    echo '<h3 id="kac-gate-title">' . esc_html__('Who uses this device?', 'kovalenko-admin-change-audit') . ($code !== '' ? ' <span class="kac-code">' . esc_html($code) . '</span>' : '') . '</h3>';
+    echo '<p id="kac-gate-intro" class="kac-gate-intro">' . esc_html__('This computer has not been added to ChangeTrail yet. Say who uses it before the activity log opens.', 'kovalenko-admin-change-audit') . '</p>';
+
+    $messages = [
+        'missing' => __('Fill in both the person and the device name.', 'kovalenko-admin-change-audit'),
+        'cookie' => __('ChangeTrail could not identify this browser: it did not send back the device cookie. Allow cookies for this site and reload the page. If that is not possible, an administrator can turn off “Ask who uses a new device” in ChangeTrail settings on another computer, or add define( \'KOVALENKO_ADMIN_CHANGE_AUDIT_DEVICE_GATE\', false ); to wp-config.php.', 'kovalenko-admin-change-audit'),
+    ];
+    echo '<p class="kac-popover-error notice-error" role="alert"' . (isset($messages[$error]) ? '' : ' hidden') . ' data-kac-missing="' . esc_attr($messages['missing']) . '">' . esc_html($messages[$error] ?? '') . '</p>';
+
+    echo '<p><label for="kac-gate-person">' . esc_html__('Person', 'kovalenko-admin-change-audit') . ' <span class="kac-required" aria-hidden="true">*</span></label><br>';
+    echo '<input type="text" id="kac-gate-person" name="person" class="regular-text" maxlength="100" required aria-required="true" autocomplete="off" value="' . esc_attr($suggested['person']) . '" placeholder="' . esc_attr__('e.g. Olena', 'kovalenko-admin-change-audit') . '"></p>';
+    // No list of known people here: nothing from the log or the device list is sent before registration.
+    echo '<p><label for="kac-gate-label">' . esc_html__('Device name', 'kovalenko-admin-change-audit') . ' <span class="kac-required" aria-hidden="true">*</span></label><br>';
+    echo '<input type="text" id="kac-gate-label" name="label" class="regular-text" maxlength="100" required aria-required="true" autocomplete="off" value="' . esc_attr($suggested['label']) . '" placeholder="' . esc_attr__('e.g. office MacBook', 'kovalenko-admin-change-audit') . '"></p>';
+    echo '<fieldset class="kac-colors"><legend>' . esc_html__('Colour', 'kovalenko-admin-change-audit') . '</legend>';
+    echo '<label class="kac-swatch kac-swatch-auto"><input type="radio" name="color" value=""' . checked($suggested['color'], '', false) . '> <span>' . esc_html__('Auto', 'kovalenko-admin-change-audit') . '</span></label>';
+    foreach (Kovalenko_Admin_Change_Audit_Devices::colors() as $color => $hue) {
+        echo '<label class="kac-swatch" style="' . esc_attr('--kac-hue:' . $hue) . '"><input type="radio" name="color" value="' . esc_attr($color) . '"' . checked($suggested['color'], $color, false) . '><span class="screen-reader-text">' . esc_html(ucfirst($color)) . '</span></label>';
+    }
+    echo '</fieldset>';
+    echo '<p class="description">' . esc_html__('Shown instead of the device code everywhere in the log, filters and exports.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '<p class="kac-popover-actions"><button type="submit" class="button button-primary">' . esc_html__('Save', 'kovalenko-admin-change-audit') . '</button></p>';
+    echo '</form></div>';
 }
 
 function kovalenko_admin_change_audit_render_lock_screen(Kovalenko_Admin_Change_Audit_Admin $admin): void
@@ -358,7 +415,7 @@ function kovalenko_admin_change_audit_render_settings(Kovalenko_Admin_Change_Aud
     $group_help = [
         Kovalenko_Admin_Change_Audit_Events::GROUP_CONTENT => __('Posts, pages and other content: created, edited, trashed, deleted, custom fields, categories and tags.', 'kovalenko-admin-change-audit'),
         Kovalenko_Admin_Change_Audit_Events::GROUP_USERS => __('Logins, logouts, failed logins, new and deleted users, role, email and password changes.', 'kovalenko-admin-change-audit'),
-        Kovalenko_Admin_Change_Audit_Events::GROUP_EXTENSIONS => __('Plugins and themes installed, updated, activated, deactivated or deleted, and WordPress updates.', 'kovalenko-admin-change-audit'),
+        Kovalenko_Admin_Change_Audit_Events::GROUP_EXTENSIONS => __('Plugins and themes installed, updated, activated, deactivated or deleted, WordPress updates, and code snippets added, changed, switched on or off or deleted in Code Snippets, WPCode, Header Footer Code Manager or Simple Custom CSS and JS.', 'kovalenko-admin-change-audit'),
         Kovalenko_Admin_Change_Audit_Events::GROUP_SETTINGS => __('Key site settings such as site address, admin email, membership, default role and permalinks.', 'kovalenko-admin-change-audit'),
     ];
     foreach (Kovalenko_Admin_Change_Audit_Events::groups() as $group => $definition) {
@@ -371,6 +428,11 @@ function kovalenko_admin_change_audit_render_settings(Kovalenko_Admin_Change_Aud
     echo '<tr><th scope="row">' . esc_html__('Device fingerprint', 'kovalenko-admin-change-audit') . '</th><td>';
     echo '<label for="kac-fingerprinting"><input type="checkbox" id="kac-fingerprinting" name="fingerprinting" value="1"' . checked($settings['fingerprinting'], true, false) . '> ' . esc_html__('Recognize computers by their hardware and browser details', 'kovalenko-admin-change-audit') . '</label>';
     echo '<p class="description">' . esc_html__('Every entry always records a device cookie, a short hash of the login session and the browser. With this on, a small script in wp-admin also reads the screen size, graphics card, CPU cores, memory, timezone and language once per session, so a computer is recognized even after its cookies are cleared. Helpful when several people share one account behind the same IP address.', 'kovalenko-admin-change-audit') . '</p>';
+    echo '</td></tr>';
+
+    echo '<tr><th scope="row">' . esc_html__('New devices', 'kovalenko-admin-change-audit') . '</th><td>';
+    echo '<label for="kac-device-gate-setting"><input type="checkbox" id="kac-device-gate-setting" name="device_gate" value="1"' . checked($settings['device_gate'], true, false) . '> ' . esc_html__('Ask who uses a new device', 'kovalenko-admin-change-audit') . '</label>';
+    echo '<p class="description">' . esc_html__('When ChangeTrail is opened on a computer that has no person or name yet, it asks for the person and the device name first. Until then the browser gets no log entries, no export and no ChangeTrail actions.', 'kovalenko-admin-change-audit') . '</p>';
     echo '</td></tr>';
 
     echo '<tr><th scope="row">' . esc_html__('Ignored post types', 'kovalenko-admin-change-audit') . '</th><td><fieldset class="kac-scroll-list"><legend class="screen-reader-text">' . esc_html__('Ignored post types', 'kovalenko-admin-change-audit') . '</legend>';

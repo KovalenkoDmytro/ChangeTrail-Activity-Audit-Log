@@ -3,7 +3,7 @@
  * Plugin Name: ChangeTrail – Activity & Audit Log
  * Plugin URI: https://github.com/KovalenkoDmytro/ChangeTrail-Activity-Audit-Log
  * Description: See who changed what and when: logins, failed logins, content, users, plugins, themes and key settings, in a private, administrators-only log under Tools > ChangeTrail.
- * Version: 3.1.1
+ * Version: 3.2.0
  * Author: Dmytro Kovalenko
  * Author URI: https://dmytro-kovalenko.ca
  * License: GPL v2 or later
@@ -39,6 +39,7 @@ require_once __DIR__ . '/includes/functions-db.php';
 require_once __DIR__ . '/includes/class-kac-access.php';
 require_once __DIR__ . '/includes/class-kac-devices.php';
 require_once __DIR__ . '/includes/class-kac-event-logger.php';
+require_once __DIR__ . '/includes/class-kac-snippets.php';
 require_once __DIR__ . '/includes/class-kac-privacy.php';
 require_once __DIR__ . '/includes/class-kac-admin.php';
 require_once __DIR__ . '/includes/admin-page.php';

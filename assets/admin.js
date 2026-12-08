@@ -51,6 +51,48 @@
         }
     });
 
+    /* Mandatory "Who uses this device?" dialog: no way to close it, both fields required. */
+    var gate = document.getElementById('kac-device-gate');
+    if (gate) {
+        document.body.classList.add('kac-gate-open');
+        var gateForm = gate.querySelector('form');
+        var gateError = gate.querySelector('.kac-popover-error');
+        var gateFields = [gate.querySelector('[name="person"]'), gate.querySelector('[name="label"]')];
+        var firstEmpty = gateFields.filter(function (f) { return !f.value.trim(); })[0];
+        (firstEmpty || gateFields[0]).focus();
+        gateForm.addEventListener('submit', function (event) {
+            var empty = gateFields.filter(function (f) {
+                f.value = f.value.trim();
+                return !f.value;
+            });
+            if (empty.length) {
+                event.preventDefault();
+                gateError.textContent = gateError.getAttribute('data-kac-missing');
+                gateError.hidden = false;
+                empty[0].focus();
+                return;
+            }
+            gateForm.querySelector('[type="submit"]').disabled = true;
+        });
+        // Keep keyboard focus inside the dialog.
+        gate.addEventListener('keydown', function (event) {
+            if (event.key !== 'Tab') {
+                return;
+            }
+            var focusable = gate.querySelectorAll('input:not([type="hidden"]), button');
+            var first = focusable[0];
+            var last = focusable[focusable.length - 1];
+            if (event.shiftKey && document.activeElement === first) {
+                event.preventDefault();
+                last.focus();
+            } else if (!event.shiftKey && document.activeElement === last) {
+                event.preventDefault();
+                first.focus();
+            }
+        });
+        return;
+    }
+
     /* Naming popover. */
     var config = window.kovalenkoAdminChangeAudit;
     var popover = document.getElementById('kac-name-popover');

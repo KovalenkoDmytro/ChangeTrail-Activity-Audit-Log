@@ -11,7 +11,7 @@ if (! defined('ABSPATH')) {
  */
 final class Kovalenko_Admin_Change_Audit_Plugin
 {
-    public const VERSION = '3.1.1';
+    public const VERSION = '3.2.0';
     public const SCHEMA_VERSION = '3.1.1';
     public const OPTION_SCHEMA_VERSION = 'kovalenko_admin_change_audit_schema_version';
     public const CRON_MAINTENANCE = 'kovalenko_admin_change_audit_nightly_maintenance';
@@ -24,6 +24,7 @@ final class Kovalenko_Admin_Change_Audit_Plugin
     private readonly Kovalenko_Admin_Change_Audit_Event_Logger $logger;
     private readonly Kovalenko_Admin_Change_Audit_Privacy $privacy;
     private readonly Kovalenko_Admin_Change_Audit_Devices $devices;
+    private readonly Kovalenko_Admin_Change_Audit_Snippets $snippets;
 
     public function __construct(
         private readonly string $plugin_file
@@ -32,6 +33,7 @@ final class Kovalenko_Admin_Change_Audit_Plugin
         $this->logger = new Kovalenko_Admin_Change_Audit_Event_Logger();
         $this->privacy = new Kovalenko_Admin_Change_Audit_Privacy();
         $this->devices = new Kovalenko_Admin_Change_Audit_Devices();
+        $this->snippets = new Kovalenko_Admin_Change_Audit_Snippets();
     }
 
     public function register_hooks(): void
@@ -47,6 +49,7 @@ final class Kovalenko_Admin_Change_Audit_Plugin
         $this->logger->register_hooks();
         $this->privacy->register_hooks();
         $this->devices->register_hooks();
+        $this->snippets->register_hooks();
 
         if (is_admin()) {
             $this->admin->register_hooks();

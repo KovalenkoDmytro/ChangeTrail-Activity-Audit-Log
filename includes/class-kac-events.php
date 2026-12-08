@@ -111,6 +111,22 @@ final class Kovalenko_Admin_Change_Audit_Events
             'theme_switched' => [self::GROUP_EXTENSIONS, __('Theme switched', 'kovalenko-admin-change-audit'), __('Switched the theme to %s', 'kovalenko-admin-change-audit')],
             /* translators: %s: theme name */
             'theme_deleted' => [self::GROUP_EXTENSIONS, __('Theme deleted', 'kovalenko-admin-change-audit'), __('Deleted theme %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID, e.g. Code Snippets “Add GA tag” (#12) */
+            'snippet_created' => [self::GROUP_EXTENSIONS, __('Code snippet created', 'kovalenko-admin-change-audit'), __('Created code snippet %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID */
+            'snippet_updated' => [self::GROUP_EXTENSIONS, __('Code snippet changed', 'kovalenko-admin-change-audit'), __('Changed code snippet %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID */
+            'snippet_activated' => [self::GROUP_EXTENSIONS, __('Code snippet activated', 'kovalenko-admin-change-audit'), __('Activated code snippet %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID */
+            'snippet_deactivated' => [self::GROUP_EXTENSIONS, __('Code snippet deactivated', 'kovalenko-admin-change-audit'), __('Deactivated code snippet %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID */
+            'snippet_trashed' => [self::GROUP_EXTENSIONS, __('Code snippet trashed', 'kovalenko-admin-change-audit'), __('Moved code snippet %s to the trash', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID */
+            'snippet_restored' => [self::GROUP_EXTENSIONS, __('Code snippet restored', 'kovalenko-admin-change-audit'), __('Restored code snippet %s from the trash', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, snippet title and ID */
+            'snippet_deleted' => [self::GROUP_EXTENSIONS, __('Code snippet deleted', 'kovalenko-admin-change-audit'), __('Permanently deleted code snippet %s', 'kovalenko-admin-change-audit')],
+            /* translators: %s: plugin name, e.g. Code Snippets */
+            'snippet_settings_updated' => [self::GROUP_EXTENSIONS, __('Code snippet settings changed', 'kovalenko-admin-change-audit'), __('Changed the %s settings', 'kovalenko-admin-change-audit')],
             /* translators: %s: WordPress version */
             'core_updated' => [self::GROUP_EXTENSIONS, __('WordPress updated', 'kovalenko-admin-change-audit'), __('Updated WordPress to %s', 'kovalenko-admin-change-audit')],
 

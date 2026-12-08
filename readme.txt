@@ -4,7 +4,7 @@ Tags: activity log, audit log, security, user activity, changelog
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 3.1.1
+Stable tag: 3.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,13 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 == Changelog ==
 
+= 3.2.0 =
+
+* New: "Who uses this device?" is now required. When ChangeTrail is opened on a computer that has no person or name yet, the page shows only this dialog (person, device name, colour) – no tabs, log entries, filters or device data are sent to the browser, so hiding the dialog with CSS or developer tools shows nothing. The dialog has no Cancel or close button; both the person and the device name are required. After saving, the log opens as usual. Devices that already have a person or a name open the log directly.
+* New: until the device is registered, the CSV export, the "Name this device" request, saving devices and settings, forgetting a device and deleting the log are refused as well.
+* New: code snippet plugins are logged – Code Snippets, WPCode (Insert Headers and Footers by WPCode, including its site-wide header, body and footer boxes), the older Insert Headers and Footers, Header Footer Code Manager and Simple Custom CSS and JS. Snippets created, changed, activated, deactivated, trashed, restored and deleted each get an entry with the snippet title and ID, its type (PHP, JS, CSS, HTML), location, active state and a before/after diff of the code; changes to these plugins' settings are logged too. The entries are under "Plugins & themes", can be filtered by type ("Code snippet created", "Code snippet changed", …) and are in the CSV export. Each integration loads only while its plugin is active. Snippet post types are no longer also logged as ordinary posts.
+* New: Settings > "New devices" – "Ask who uses a new device" (on by default) turns this off. Sites can also turn it off with `define( 'KOVALENKO_ADMIN_CHANGE_AUDIT_DEVICE_GATE', false );` in wp-config.php or the `kovalenko_admin_change_audit_device_gate` filter, for example when a browser cannot keep the device cookie.
+
 = 3.1.1 =
 
 * New: every administrator can open the log by default (log, sessions, people & devices, CSV export and settings). Settings > Access has a new "Who can open the log" choice: "All administrators" (default, also after updating) or "Only the owner" (the previous behaviour). Only the owner can change access settings, the owner and the extra password; changes of the access mode are logged. Editors and other roles still have no access.
@@ -199,6 +206,10 @@ By default the log table, the device list and the settings are removed. Turn on 
 * Preserve Edmonton-based timestamps and filtering behavior.
 
 == Upgrade Notice ==
+
+= 3.2.0 =
+
+Each new computer must say who uses it before the log opens (named devices are not asked). Code snippets in Code Snippets, WPCode, Header Footer Code Manager and Simple Custom CSS and JS are now logged with a code diff.
 
 = 3.1.1 =
 

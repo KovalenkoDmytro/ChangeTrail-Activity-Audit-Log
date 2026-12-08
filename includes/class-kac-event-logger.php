@@ -661,6 +661,11 @@ final class Kovalenko_Admin_Change_Audit_Event_Logger
             return false;
         }
 
+        // Code snippet post types (WPCode, Simple Custom CSS and JS) get their own snippet entries.
+        if (isset(Kovalenko_Admin_Change_Audit_Snippets::handled_post_types()[$post->post_type])) {
+            return false;
+        }
+
         $excluded = (array) Kovalenko_Admin_Change_Audit_Settings::get('excluded_post_types');
 
         return ! in_array($post->post_type, $excluded, true);

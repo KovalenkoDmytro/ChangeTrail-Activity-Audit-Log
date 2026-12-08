@@ -22,6 +22,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
     private const ACTION_SAVE_DEVICES = 'kovalenko_admin_change_audit_save_devices';
     private const ACTION_FORGET_DEVICE = 'kovalenko_admin_change_audit_forget_device';
     private const AJAX_NAME_DEVICE = 'kovalenko_admin_change_audit_name_device';
+    private const ACTION_REGISTER_DEVICE = 'kovalenko_admin_change_audit_register_device';
 
     private string $hook_suffix = '';
 
@@ -47,6 +48,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
         add_action('admin_post_' . self::ACTION_SAVE_DEVICES, [$this, 'handle_save_devices']);
         add_action('admin_post_' . self::ACTION_FORGET_DEVICE, [$this, 'handle_forget_device']);
         add_action('wp_ajax_' . self::AJAX_NAME_DEVICE, [$this, 'handle_ajax_name_device']);
+        add_action('admin_post_' . self::ACTION_REGISTER_DEVICE, [$this, 'handle_register_device']);
         add_filter('set-screen-option', [$this, 'save_screen_option'], 10, 3);
         add_filter('set_screen_option_' . self::PER_PAGE_OPTION, [$this, 'save_screen_option'], 10, 3);
         add_filter('plugin_row_meta', [$this, 'plugin_row_meta'], 10, 2);
@@ -113,6 +115,13 @@ final class Kovalenko_Admin_Change_Audit_Admin
     public function on_load_page(): void
     {
         if (! Kovalenko_Admin_Change_Audit_Access::can_view() || $this->current_tab() !== 'log') {
+            return;
+        }
+
+        // An unregistered device gets only the "Who uses this device?" form: no list table is built or queried.
+        if (Kovalenko_Admin_Change_Audit_Devices::needs_registration()) {
+            nocache_headers();
+
             return;
         }
 
@@ -275,6 +284,11 @@ final class Kovalenko_Admin_Change_Audit_Admin
         return self::ACTION_SAVE_DEVICES;
     }
 
+    public function register_device_action(): string
+    {
+        return self::ACTION_REGISTER_DEVICE;
+    }
+
     public function forget_device_url(string $device_id): string
     {
         return wp_nonce_url(
@@ -305,10 +319,22 @@ final class Kovalenko_Admin_Change_Audit_Admin
         return wp_nonce_url(add_query_arg($args, admin_url('admin-post.php')), self::ACTION_EXPORT);
     }
 
-    private function require_access(bool $require_unlocked = true): void
+    /**
+     * @param bool $require_unlocked Access password entered (when one is set).
+     * @param bool $require_device   The current device has said who uses it (when the device gate is on).
+     */
+    private function require_access(bool $require_unlocked = true, bool $require_device = true): void
     {
         if (! Kovalenko_Admin_Change_Audit_Access::can_access() || ($require_unlocked && ! Kovalenko_Admin_Change_Audit_Access::is_unlocked())) {
             wp_die(esc_html__('Sorry, you are not allowed to do that.', 'kovalenko-admin-change-audit'), '', ['response' => 403]);
+        }
+
+        if ($require_unlocked && $require_device && Kovalenko_Admin_Change_Audit_Devices::needs_registration()) {
+            wp_die(
+                esc_html__('Say who uses this device first: open ChangeTrail and fill in the person and the device name.', 'kovalenko-admin-change-audit'),
+                esc_html__('Device not registered', 'kovalenko-admin-change-audit'),
+                ['response' => 403, 'link_url' => esc_url($this->page_url()), 'link_text' => esc_html__('Open ChangeTrail', 'kovalenko-admin-change-audit')]
+            );
         }
     }
 
@@ -363,6 +389,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
             'proxy_mode' => isset($_POST['proxy_mode']) ? sanitize_key(wp_unslash($_POST['proxy_mode'])) : Kovalenko_Admin_Change_Audit_Proxy::MODE_AUTO,
             'trusted_proxies' => isset($_POST['trusted_proxies']) ? sanitize_textarea_field(wp_unslash($_POST['trusted_proxies'])) : '',
             'access_mode' => isset($_POST['access_mode']) ? sanitize_key(wp_unslash($_POST['access_mode'])) : $old['access_mode'],
+            'device_gate' => ! empty($_POST['device_gate']),
         ];
         $timezone = isset($_POST['timezone']) ? sanitize_text_field(wp_unslash($_POST['timezone'])) : '';
         $new_owner = isset($_POST['owner']) ? absint($_POST['owner']) : 0;
@@ -501,6 +528,7 @@ final class Kovalenko_Admin_Change_Audit_Admin
             'admin_bar' => [__('Toolbar link', 'kovalenko-admin-change-audit'), $yes_no],
             'keep_data' => [__('Keep data on uninstall', 'kovalenko-admin-change-audit'), $yes_no],
             'fingerprinting' => [__('Device fingerprint', 'kovalenko-admin-change-audit'), $yes_no],
+            'device_gate' => [__('Ask who uses a new device', 'kovalenko-admin-change-audit'), $yes_no],
             'proxy_mode' => [__('Visitor IP behind a proxy', 'kovalenko-admin-change-audit'), static fn ($value): string => (string) $value],
             'trusted_proxies' => [__('Trusted proxies', 'kovalenko-admin-change-audit'), $list],
         ];
@@ -615,6 +643,9 @@ final class Kovalenko_Admin_Change_Audit_Admin
         if (! Kovalenko_Admin_Change_Audit_Access::can_view()) {
             wp_send_json_error(null, 403);
         }
+        if (Kovalenko_Admin_Change_Audit_Devices::needs_registration()) {
+            wp_send_json_error(['code' => 'device_registration_required'], 403);
+        }
 
         // phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized in save_identity().
         $device_id = isset($_POST['device']) ? sanitize_key(wp_unslash($_POST['device'])) : '';
@@ -635,6 +666,48 @@ final class Kovalenko_Admin_Change_Audit_Admin
         wp_send_json_success([
             'html' => kovalenko_admin_change_audit_device_badge($device_id, $device),
         ]);
+    }
+
+    /**
+     * The mandatory "Who uses this device?" form: names the current browser's device. Person and device name
+     * are both required here (in the normal naming popover the device name stays optional).
+     */
+    public function handle_register_device(): void
+    {
+        $this->require_access(true, false);
+        check_admin_referer(self::ACTION_REGISTER_DEVICE);
+
+        // phpcs:disable WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized below / in save_identity().
+        $person = isset($_POST['person']) ? trim(sanitize_text_field(wp_unslash($_POST['person']))) : '';
+        $label = isset($_POST['label']) ? trim(sanitize_text_field(wp_unslash($_POST['label']))) : '';
+        $color = isset($_POST['color']) ? sanitize_key(wp_unslash($_POST['color'])) : '';
+        $redirect = isset($_POST['redirect_to']) ? esc_url_raw(wp_unslash($_POST['redirect_to'])) : '';
+        // phpcs:enable
+
+        $back = wp_validate_redirect($redirect, $this->page_url());
+        if (! str_contains($back, 'page=' . self::PAGE_SLUG)) {
+            $back = $this->page_url();
+        }
+        $back = remove_query_arg(['device_error'], $back);
+
+        // Only the device this browser identifies itself with can be registered, and only when the browser
+        // really sends the device cookie (otherwise it would be asked again on every page).
+        $device_id = Kovalenko_Admin_Change_Audit_Devices::cookie_id();
+        $device = $device_id !== '' ? Kovalenko_Admin_Change_Audit_Devices::get($device_id) : null;
+        if ($device === null) {
+            wp_safe_redirect(add_query_arg('device_error', 'cookie', $back));
+            exit;
+        }
+
+        if ($person === '' || $label === '') {
+            wp_safe_redirect(add_query_arg('device_error', 'missing', $back));
+            exit;
+        }
+
+        $this->save_identity($device_id, $label, $person, $color);
+
+        wp_safe_redirect($back);
+        exit;
     }
 
     public function handle_forget_device(): void

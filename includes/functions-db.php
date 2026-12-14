@@ -108,7 +108,9 @@ function kovalenko_admin_change_audit_migrate_indexes(): void
     if (function_exists('set_time_limit')) {
         set_time_limit(0); // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- One-time index rebuild during the upgrade.
     }
-    ignore_user_abort(true);
+    if (function_exists('ignore_user_abort')) {
+        ignore_user_abort(true);
+    }
 
     $changes_sql = implode(', ', $changes);
     // $changes_sql is built only from the fixed strings above.

@@ -4,7 +4,7 @@ Tags: activity log, audit log, security, user activity, changelog
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 3.2.0
+Stable tag: 3.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,6 +108,10 @@ By default the log table, the device list and the settings are removed. Turn on 
 
 == Changelog ==
 
+= 3.2.1 =
+
+* Fixed a fatal error during the database index upgrade on hosts that disable the PHP function `ignore_user_abort()`.
+
 = 3.2.0 =
 
 * New: "Who uses this device?" is now required. When ChangeTrail is opened on a computer that has no person or name yet, the page shows only this dialog (person, device name, colour) – no tabs, log entries, filters or device data are sent to the browser, so hiding the dialog with CSS or developer tools shows nothing. The dialog has no Cancel or close button; both the person and the device name are required. After saving, the log opens as usual. Devices that already have a person or a name open the log directly.
@@ -206,6 +210,10 @@ By default the log table, the device list and the settings are removed. Turn on 
 * Preserve Edmonton-based timestamps and filtering behavior.
 
 == Upgrade Notice ==
+
+= 3.2.1 =
+
+Fixes a fatal error during the database index upgrade on some PHP hosts.
 
 = 3.2.0 =
 
